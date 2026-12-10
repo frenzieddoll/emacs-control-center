@@ -9,29 +9,48 @@
 
 ;; Optional front end.  It is only loaded when `hydra' is installed;
 ;; the rest of ecc works without it.  While a Hydra is open its hint is
-;; re-drawn whenever the backend reports the real state, so the volume
-;; shown is the one actually applied.
+;; re-drawn whenever the backend reports the real state, so the values
+;; shown are the ones actually applied.
 
 ;;; Code:
 
 (require 'hydra)
 (require 'ecc-core)
+(require 'ecc-backend)
 (require 'ecc-audio)
+(require 'ecc-brightness)
 
+(declare-function ecc "ecc-dashboard")
 (declare-function ecc-audio "ecc-audio-ui")
+(declare-function ecc-brightness "ecc-brightness-ui")
 
 (defvar ecc-hydra--active nil
   "Symbol of the ecc Hydra currently open, or nil.")
 
-(defun ecc-hydra--open (name)
-  "Note that Hydra NAME was opened."
-  (setq ecc-hydra--active name)
-  (ecc-audio-watch 'ecc-hydra))
+(defvar ecc-hydra--domains nil
+  "Domains watched for the open Hydra.")
+
+(defun ecc-hydra--open (name &rest domains)
+  "Note that Hydra NAME was opened and watch DOMAINS."
+  (unless (equal domains ecc-hydra--domains)
+    (ecc-hydra--unwatch-all))
+  (setq ecc-hydra--active name
+        ecc-hydra--domains domains)
+  (dolist (d domains)
+    (pcase d
+      ('audio (ecc-audio-watch 'ecc-hydra))
+      ('brightness (ecc-brightness-watch 'ecc-hydra)))))
+
+(defun ecc-hydra--unwatch-all ()
+  "Stop every watch held by the Hydra front end."
+  (dolist (d ecc-hydra--domains)
+    (ecc-unwatch d 'ecc-hydra))
+  (setq ecc-hydra--domains nil))
 
 (defun ecc-hydra--close ()
   "Note that the ecc Hydra was closed."
   (setq ecc-hydra--active nil)
-  (ecc-audio-unwatch 'ecc-hydra))
+  (ecc-hydra--unwatch-all))
 
 (defun ecc-hydra--inhibit-feedback ()
   "Return non-nil while an ecc Hydra shows the state itself."
@@ -41,7 +60,8 @@
 
 (defun ecc-hydra--redisplay (domain _key _value)
   "Redraw the open Hydra's hint after a DOMAIN state change."
-  (when (and (eq domain 'audio) ecc-hydra--active hydra-curr-map)
+  (when (and ecc-hydra--active hydra-curr-map
+             (memq domain ecc-hydra--domains))
     (let ((hint (intern-soft (format "%s/hint" ecc-hydra--active))))
       (when (and hint (boundp hint))
         (hydra-show-hint (symbol-value hint) ecc-hydra--active)))))
@@ -59,8 +79,12 @@ doubled."
   "Return the status line of KIND for Hydra hints."
   (ecc-hydra--escape (ecc-audio-status kind)))
 
+(defun ecc-hydra--brightness-line ()
+  "Return the brightness status line for Hydra hints."
+  (ecc-hydra--escape (ecc-brightness-status)))
+
 (defhydra ecc-audio-hydra (:color red :hint nil
-                           :body-pre (ecc-hydra--open 'ecc-audio-hydra)
+                           :body-pre (ecc-hydra--open 'ecc-audio-hydra 'audio)
                            :post (ecc-hydra--close))
   "
  Audio Remote
@@ -81,14 +105,40 @@ doubled."
   ("s" ecc-audio :color blue)
   ("q" nil :color blue))
 
-(defhydra ecc-remote-hydra (:color blue :hint nil)
+(defhydra ecc-brightness-hydra (:color red :hint nil
+                                :body-pre (ecc-hydra--open 'ecc-brightness-hydra
+                                                           'brightness)
+                                :post (ecc-hydra--close))
   "
- Desktop Remote
+ Brightness Remote
+ %s(ecc-hydra--brightness-line)
 
- _a_: Audio
+ _+_: Raise     _v_: Set value
+ _-_: Lower     _s_: Detailed settings
  _q_: Quit
 "
+  ("+" ecc-brightness-increase)
+  ("=" ecc-brightness-increase)
+  ("-" ecc-brightness-decrease)
+  ("v" ecc-brightness-set-percent)
+  ("s" ecc-brightness :color blue)
+  ("q" nil :color blue))
+
+(defhydra ecc-remote-hydra (:color blue :hint nil
+                            :body-pre (ecc-hydra--open 'ecc-remote-hydra
+                                                       'audio 'brightness)
+                            :post (ecc-hydra--close))
+  "
+ Desktop Remote
+ Audio:      %s(ecc-hydra--audio-line 'output)
+ Brightness: %s(ecc-hydra--brightness-line)
+
+ _a_: Audio       _b_: Brightness
+ _s_: Settings    _q_: Quit
+"
   ("a" ecc-audio-hydra/body)
+  ("b" ecc-brightness-hydra/body)
+  ("s" ecc)
   ("q" nil))
 
 (provide 'ecc-hydra)

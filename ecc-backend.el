@@ -129,5 +129,69 @@ backend has no event source."
     (let ((fn (ecc-backend-unsubscribe (car handle))))
       (when fn (funcall fn (cdr handle))))))
 
+;;;; Live updates
+
+(defcustom ecc-poll-interval 2
+  "Seconds between re-reads for backends without change events.
+Polling only happens while some front end is watching."
+  :type 'number
+  :group 'ecc)
+
+(defcustom ecc-refresh-delay 0.05
+  "Seconds used to coalesce bursts of change events."
+  :type 'number
+  :group 'ecc)
+
+(cl-defstruct (ecc--watch (:copier nil))
+  owners subscription poll-timer refresh-timer refresh-fn)
+
+(defvar ecc--watches nil
+  "Alist of DOMAIN to its `ecc--watch' state.")
+
+(defun ecc--watch-schedule (watch)
+  "Run WATCH's refresh soon, coalescing repeated requests."
+  (unless (timerp (ecc--watch-refresh-timer watch))
+    (setf (ecc--watch-refresh-timer watch)
+          (run-at-time ecc-refresh-delay nil
+                       (lambda ()
+                         (setf (ecc--watch-refresh-timer watch) nil)
+                         (funcall (ecc--watch-refresh-fn watch)))))))
+
+(defun ecc-watch (domain owner refresh-fn)
+  "Keep DOMAIN's cache live on behalf of OWNER.
+REFRESH-FN re-reads the domain state.  The backend's change events
+are used when it has them; otherwise the state is polled every
+`ecc-poll-interval' seconds.  Watching is shared: the event source
+stays open until every owner has called `ecc-unwatch'."
+  (let ((watch (alist-get domain ecc--watches)))
+    (unless watch
+      (setq watch (make-ecc--watch :refresh-fn refresh-fn))
+      (setf (alist-get domain ecc--watches) watch)
+      (let ((sub (ecc-subscribe domain (lambda (&rest _)
+                                         (ecc--watch-schedule watch)))))
+        (if (and sub (cdr sub))
+            (setf (ecc--watch-subscription watch) sub)
+          (setf (ecc--watch-poll-timer watch)
+                (run-at-time ecc-poll-interval ecc-poll-interval
+                             (lambda () (ecc--watch-schedule watch)))))))
+    (cl-pushnew owner (ecc--watch-owners watch) :test #'equal)
+    (funcall refresh-fn)))
+
+(defun ecc-unwatch (domain owner)
+  "Stop keeping DOMAIN live on behalf of OWNER."
+  (let ((watch (alist-get domain ecc--watches)))
+    (when watch
+      (setf (ecc--watch-owners watch) (delete owner (ecc--watch-owners watch)))
+      (unless (ecc--watch-owners watch)
+        (ecc-unsubscribe (ecc--watch-subscription watch))
+        (dolist (timer (list (ecc--watch-poll-timer watch)
+                             (ecc--watch-refresh-timer watch)))
+          (when (timerp timer) (cancel-timer timer)))
+        (setf (alist-get domain ecc--watches nil t) nil)))))
+
+(defun ecc-watching-p (domain)
+  "Return non-nil if some front end is watching DOMAIN."
+  (and (alist-get domain ecc--watches) t))
+
 (provide 'ecc-backend)
 ;;; ecc-backend.el ends here

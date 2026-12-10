@@ -269,16 +269,30 @@
            (b (ecc-backend-for 'audio)))
       (setf (ecc-backend-subscribe b) (lambda (_h) (cl-incf subscribed) 'h)
             (ecc-backend-unsubscribe b) (lambda (_h) (cl-incf unsubscribed)))
-      (let ((ecc-audio--watchers nil) (ecc-audio--subscription nil))
+      (let ((ecc--watches nil))
         (ecc-audio-watch 'a)
         (ecc-audio-watch 'b)
         (ecc-audio-watch 'a)
         (ecc-audio-unwatch 'a)
         (should (= unsubscribed 0))
+        (should (ecc-watching-p 'audio))
         (ecc-audio-unwatch 'b)
         (should (= subscribed 1))
         (should (= unsubscribed 1))
-        (should-not ecc-audio--subscription)))))
+        (should-not (ecc-watching-p 'audio))))))
+
+(ert-deftest ecc-test-watch-polls-without-events ()
+  (ecc-test-with-mock nil
+    (let ((ecc--watches nil)
+          (ecc-poll-interval 0.02)
+          (ecc-refresh-delay 0.001)
+          (count 0))
+      (ecc-watch 'audio 'me (lambda () (cl-incf count)))
+      (ecc-test--wait (lambda () (>= count 3)))
+      (ecc-unwatch 'audio 'me)
+      (let ((after count))
+        (dotimes (_ 5) (accept-process-output nil 0.02))
+        (should (= count after))))))
 
 ;;;; pactl parsing
 
@@ -331,6 +345,144 @@
     (ecc-process-run "sleep" '("5") (lambda (x) (setq r x)) 0.1)
     (ecc-test--wait (lambda () r))
     (should (eq (ecc-result-status r) 'timeout))))
+
+;;;; Brightness
+
+(require 'ecc-brightness)
+(require 'ecc-brightnessctl)
+(require 'ecc-logind)
+(require 'ecc-dashboard)
+
+(defmacro ecc-test-with-backlight (devices &rest body)
+  "Run BODY with a fake sysfs backlight dir holding DEVICES.
+DEVICES is a list of (NAME VALUE MAX)."
+  (declare (indent 1))
+  `(let* ((dir (make-temp-file "ecc-backlight" t))
+          (ecc-logind-backlight-directory dir))
+     (unwind-protect
+         (progn
+           (dolist (d ,devices)
+             (let ((sub (expand-file-name (nth 0 d) dir)))
+               (make-directory sub)
+               (with-temp-file (expand-file-name "brightness" sub)
+                 (insert (format "%d\n" (nth 1 d))))
+               (with-temp-file (expand-file-name "max_brightness" sub)
+                 (insert (format "%d\n" (nth 2 d))))))
+           ,@body)
+       (delete-directory dir t))))
+
+(defmacro ecc-test-with-logind (devices &rest body)
+  "Run BODY with the logind backend on fake DEVICES and a fake D-Bus.
+SetBrightness calls write the sysfs file and are logged in `calls'."
+  (declare (indent 1))
+  `(ecc-test-with-backlight ,devices
+     (let ((ecc--backends nil)
+           (ecc--selected-backends nil)
+           (ecc--queues (make-hash-table :test #'equal))
+           (ecc--generations (make-hash-table :test #'equal))
+           (ecc--state (make-hash-table :test #'equal))
+           (ecc-state-changed-functions nil)
+           (ecc-brightness-backend 'logind)
+           (ecc-brightness-device nil)
+           (ecc-brightness-min 1)
+           (calls nil))
+       (ignore calls)
+       (ecc-register-backend
+        (ecc-backend-create
+         :name 'logind :domain 'brightness
+         :capabilities '(list-devices brightness)
+         :operations (list :list-devices #'ecc-logind--list
+                           :set-brightness #'ecc-logind--set)))
+       (cl-letf (((symbol-function 'dbus-call-method)
+                  (lambda (&rest args)
+                    (let* ((tail (member "backlight" args))
+                           (name (nth 1 tail))
+                           (value (nth 3 tail)))
+                      (push (list name value) calls)
+                      (with-temp-file (expand-file-name
+                                       "brightness"
+                                       (expand-file-name
+                                        name ecc-logind-backlight-directory))
+                        (insert (format "%d\n" value)))))))
+         ,@body))))
+
+(ert-deftest ecc-test-brightness-percent-conversion ()
+  (should (= 50 (ecc-brightness-percent 1200 2400)))
+  (should (= 0 (ecc-brightness-percent 5 0)))
+  (should (= 1200 (ecc-brightness-value 50 2400))))
+
+(ert-deftest ecc-test-brightnessctl-parse ()
+  (let ((devs (ecc-brightnessctl-parse
+               "intel_backlight,backlight,1200,50%,2400\ninput3::capslock,leds,0,0%,1\n")))
+    (should (= 1 (length devs)))
+    (should (equal "intel_backlight" (ecc-brightness-device-name (car devs))))
+    (should (= 50 (ecc-brightness-device-percent (car devs))))))
+
+(ert-deftest ecc-test-logind-read-devices ()
+  (ecc-test-with-backlight '(("b_dev" 30 100) ("a_dev" 1200 2400))
+    (let ((devs (ecc-logind-read-devices)))
+      (should (equal '("a_dev" "b_dev")
+                     (mapcar #'ecc-brightness-device-name devs)))
+      (should (= 50 (ecc-brightness-device-percent (car devs)))))))
+
+(ert-deftest ecc-test-logind-no-devices-unavailable ()
+  (ecc-test-with-backlight nil
+    (should-not (ecc-logind--available-p))))
+
+(ert-deftest ecc-test-brightness-change-and-clamp ()
+  (ecc-test-with-logind '(("panel" 1200 2400))
+    (ecc-await (lambda (cb) (ecc-brightness-change 10 nil cb)))
+    (should (equal (car calls) '("panel" 1440)))
+    (should (= 60 (ecc-brightness-device-percent (ecc-brightness-current))))
+    ;; Never below the minimum.
+    (ecc-await (lambda (cb) (ecc-brightness-change -100 nil cb)))
+    (should (= 1 (ecc-brightness-device-percent (ecc-brightness-current))))
+    (ecc-await (lambda (cb) (ecc-brightness-set 150 nil cb)))
+    (should (equal (car calls) '("panel" 2400)))))
+
+(ert-deftest ecc-test-brightness-rapid-presses ()
+  (ecc-test-with-logind '(("panel" 50 100))
+    (dotimes (_ 4) (ecc-brightness-change 5))
+    (ecc-test--wait (lambda () (not (ecc-queue-busy-p "brightness"))))
+    (should (= 70 (ecc-brightness-device-percent
+                   (car (ecc-logind-read-devices)))))))
+
+(ert-deftest ecc-test-brightness-named-device ()
+  (ecc-test-with-logind '(("a" 10 100) ("b" 20 100))
+    (let ((ecc-brightness-device "b"))
+      (ecc-await (lambda (cb) (ecc-brightness-change 5 nil cb)))
+      (should (equal (car calls) '("b" 25))))
+    (should-error (ecc-await (lambda (cb) (ecc-brightness-set 50 "zzz" cb)))
+                  :type 'ecc-backend-error)))
+
+(ert-deftest ecc-test-brightness-dbus-error-reported ()
+  (ecc-test-with-logind '(("panel" 50 100))
+    (cl-letf (((symbol-function 'dbus-call-method)
+               (lambda (&rest _) (signal 'dbus-error '("Access denied")))))
+      (should-error (ecc-await (lambda (cb) (ecc-brightness-change 5 nil cb)))
+                    :type 'ecc-backend-error)
+      (should (string-match-p "Access denied"
+                              (ecc-state-get 'brightness 'error))))))
+
+;;;; Dashboard
+
+(ert-deftest ecc-test-dashboard-shows-status-and-reason ()
+  (ecc-test-with-mock nil
+    (let ((ecc--modules nil)
+          (ecc--watches nil))
+      (ecc-define-module :name "Audio" :key "s" :domain 'audio
+                         :command #'ignore
+                         :status (lambda () "Speakers 50%"))
+      (ecc-define-module :name "Nothing" :key "x" :domain 'nothing
+                         :command #'ignore :status (lambda () "never"))
+      (with-temp-buffer
+        (ecc-dashboard-mode)
+        (ecc-dashboard--render)
+        (let ((text (buffer-string)))
+          (should (string-match-p "Speakers 50%" text))
+          (should (string-match-p "Unavailable: no backend is registered for nothing"
+                                  text))
+          (should-not (string-match-p "never" text)))))))
 
 ;;;; Hydra
 

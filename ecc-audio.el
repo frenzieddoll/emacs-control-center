@@ -48,10 +48,6 @@
 The current default input is always listed."
   :type 'boolean)
 
-(defcustom ecc-audio-refresh-delay 0.05
-  "Seconds to coalesce bursts of backend change events."
-  :type 'number)
-
 (cl-defstruct (ecc-audio-device (:constructor ecc-audio-device-create)
                                 (:copier nil))
   "An audio device as reported by a backend."
@@ -221,37 +217,13 @@ streams are not moved."
 
 ;;;; Change events
 
-(defvar ecc-audio--watchers nil
-  "Owners currently interested in live updates.")
-(defvar ecc-audio--subscription nil)
-(defvar ecc-audio--refresh-timer nil)
-
-(defun ecc-audio--schedule-refresh (&rest _)
-  "Coalesce backend events into one refresh."
-  (unless (timerp ecc-audio--refresh-timer)
-    (setq ecc-audio--refresh-timer
-          (run-at-time ecc-audio-refresh-delay nil
-                       (lambda ()
-                         (setq ecc-audio--refresh-timer nil)
-                         (ecc-audio-refresh))))))
-
 (defun ecc-audio-watch (owner)
-  "Start live updates on behalf of OWNER (any object)."
-  (unless ecc-audio--watchers
-    (setq ecc-audio--subscription
-          (ecc-subscribe 'audio #'ecc-audio--schedule-refresh)))
-  (cl-pushnew owner ecc-audio--watchers :test #'equal)
-  (ecc-audio-refresh))
+  "Keep audio state live on behalf of OWNER (any object)."
+  (ecc-watch 'audio owner #'ecc-audio-refresh))
 
 (defun ecc-audio-unwatch (owner)
-  "Stop live updates on behalf of OWNER."
-  (setq ecc-audio--watchers (delete owner ecc-audio--watchers))
-  (unless ecc-audio--watchers
-    (ecc-unsubscribe ecc-audio--subscription)
-    (setq ecc-audio--subscription nil)
-    (when (timerp ecc-audio--refresh-timer)
-      (cancel-timer ecc-audio--refresh-timer)
-      (setq ecc-audio--refresh-timer nil))))
+  "Stop live audio updates on behalf of OWNER."
+  (ecc-unwatch 'audio owner))
 
 ;;;; Presentation helpers
 

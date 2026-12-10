@@ -20,17 +20,39 @@
 ;;
 ;;   (require 'ecc)
 ;;   (keymap-global-set "C-c d" #'ecc-remote)
-;;   (keymap-global-set "C-c s" #'ecc-audio)
+;;   (keymap-global-set "C-c s" #'ecc)
 
 ;;; Code:
 
 (require 'ecc-core)
 (require 'ecc-backend)
+(require 'ecc-dashboard)
 (require 'ecc-audio)
 (require 'ecc-pactl)
+(require 'ecc-brightness)
+(require 'ecc-brightnessctl)
+(require 'ecc-logind)
 
 (declare-function ecc-remote-hydra/body "ecc-hydra")
 (declare-function ecc-audio-hydra/body "ecc-hydra")
+(declare-function ecc-brightness-hydra/body "ecc-hydra")
+
+(autoload 'ecc-audio "ecc-audio-ui" "Show the audio devices buffer." t)
+(autoload 'ecc-brightness "ecc-brightness-ui" "Show the brightness buffer." t)
+
+(ecc-define-module
+ :name "Audio" :key "s" :domain 'audio
+ :description "Output / Input devices"
+ :command #'ecc-audio
+ :status (lambda () (ecc-audio-status 'output))
+ :watch #'ecc-audio-watch :unwatch #'ecc-audio-unwatch)
+
+(ecc-define-module
+ :name "Brightness" :key "l" :domain 'brightness
+ :description "Backlight"
+ :command #'ecc-brightness
+ :status #'ecc-brightness-status
+ :watch #'ecc-brightness-watch :unwatch #'ecc-brightness-unwatch)
 
 (defun ecc--require-hydra ()
   "Load the Hydra front end or signal a user error."
@@ -51,7 +73,12 @@
   (ecc--require-hydra)
   (ecc-audio-hydra/body))
 
-(autoload 'ecc-audio "ecc-audio-ui" "Show the audio devices buffer." t)
+;;;###autoload
+(defun ecc-brightness-remote ()
+  "Open the Brightness Remote Hydra."
+  (interactive)
+  (ecc--require-hydra)
+  (ecc-brightness-hydra/body))
 
 (provide 'ecc)
 ;;; ecc.el ends here
