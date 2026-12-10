@@ -211,7 +211,7 @@ Hydraを開いている間だけ対象領域のイベントを購読（ =ecc-wat
 | GTK・Qt外観 | 任意 | 主 | GSettings / GTK3・GTK4 settings.ini / qt5ct / qt6ct（実装済み） |
 | フォント・アイコン・カーソル | 任意 | 主 | Fontconfig / XDG / toolkit設定 |
 | Bluetooth | 選択 | 主 | BlueZ（D-Bus、実装済み） |
-| ネットワーク | 選択 | 主 | iwd（優先）/ NetworkManager / networkd |
+| ネットワーク | 選択 | 主 | iwd（保留）/ NetworkManager / networkd（表示のみ） |
 | ストレージ | 任意 | 主 | UDisks2 |
 | 電源 | 主 | 対応 | systemd-logind / UPower |
 | デフォルトアプリ | 不要 | 主 | XDG MIME |
@@ -489,7 +489,7 @@ emacs-control-center/
   README.org  LICENSE  Makefile
 #+END_EXAMPLE
 
-今後の追加予定：ecc-network.el / ecc-iwd.el、ecc-storage.el / ecc-udisks.el、ecc-power.el（logind / UPower）。
+今後の追加予定：ecc-storage.el / ecc-udisks.el、ecc-power.el（logind / UPower）。Network（ecc-network.el / ecc-iwd.el）は保留。
 
 * 開発ロードマップ
 ** DONE Phase 0：設計と調査
@@ -523,32 +523,34 @@ emacs-control-center/
 - [X] デバイスの接続・切断イベントと状態更新を検証する。
 - [ ] PIN・パスキー入力が必要な機器でのペアリングを実機で確認する。
 
-** TODO Phase 5：Network（iwd優先）
-- [ ] iwdのD-Bus API（net.connman.iwd）でデバイス・既知ネットワーク・スキャン結果を取得する。
-- [ ] Wi-Fiの選択・接続・切断・既知ネットワークの削除を実装する。
-- [ ] パスフレーズ入力をiwdのエージェント機構に委ね、Emacsでは保存・ログ出力しない。
-- [ ] 詳細バッファ、Hydra、ダッシュボードへ組み込む。
-- [ ] NetworkManagerバックエンドは後回しとする。
-
-** TODO Phase 6：Storage
+** TODO Phase 5：Storage
 - [ ] UDisks2でブロックデバイス・ファイルシステムを一覧する。
 - [ ] マウント・アンマウント・取り外し（電源断）を実装し、取り外しは確認する。
 - [ ] マウント先をDiredで開けるようにする。
 
-** TODO Phase 7：Power
+** TODO Phase 6：Power
 - [ ] UPowerで電池・電源の状態を表示する。
 - [ ] 電源プロファイル（power-profiles-daemon等）を切り替える。
 - [ ] logindでサスペンド・ハイバネート・再起動・電源断を要求し、確認する。
 
-** TODO Phase 8：後回しのモジュール
+** TODO Phase 7：後回しのモジュール
 - [ ] Media（MPRIS / playerctl）
 - [ ] Applications（XDG MIME）
 - [ ] Printers（CUPS）
 - [ ] Display
 - [ ] Audio：wpctlバックエンド、アプリ単位の音声
-- [ ] Network：NetworkManagerバックエンド
+- [ ] Network（下記「Network（保留）」）
 
-** TODO Phase 9：公開
+** TODO Network（保留）
+開発環境ではiwdが未導入（有線・systemd-networkd）のため、実機で確認できるまで保留する。
+- [ ] iwdのD-Bus API（net.connman.iwd）でデバイス・既知ネットワーク・スキャン結果を取得する。
+- [ ] Wi-Fiの選択・接続・切断・既知ネットワークの削除を実装する。
+- [ ] パスフレーズ入力は接続中のみ登録するiwdエージェントで受け、Emacsでは保存・ログ出力しない。
+- [ ] 送信権限はiwdのD-Busポリシー（wheel / networkグループ）に従う。
+- [ ] systemd-networkdは状態表示（org.freedesktop.network1、読み取りのみ）にとどめ、設定ファイル（/etc/systemd/network）の編集や権限を要する操作は行わない。
+- [ ] NetworkManagerバックエンドは後回しとする。
+
+** TODO Phase 8：公開
 - [X] WMなしの通常のEmacsセッションでも起動できることを検証する。
 - [X] README、ユーザー設定例、バックエンド対応表を整備する。
 - [ ] パッケージ配布（MELPA等）の要否を決める。

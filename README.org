@@ -25,7 +25,7 @@ EWM・EXWM・Sway・GNOME・通常のEmacsなど、どの環境でも、対応�
 
 利用できないモジュールはダッシュボードに理由が表示され、他のモジュールは通常どおり動作します。
 
-今後の予定：Network（iwd）、Storage（UDisks2）、Power（UPower / logind）。
+今後の予定：Storage（UDisks2）、Power（UPower / logind）。Network（iwd）は保留中です。
 
 * 必要環境
 - Emacs 29.1 以上
