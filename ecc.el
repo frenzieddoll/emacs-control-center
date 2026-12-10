@@ -32,6 +32,10 @@
 (require 'ecc-brightness)
 (require 'ecc-brightnessctl)
 (require 'ecc-logind)
+(require 'ecc-appearance)
+(require 'ecc-gsettings)
+(require 'ecc-gtk)
+(require 'ecc-qtct)
 
 (declare-function ecc-remote-hydra/body "ecc-hydra")
 (declare-function ecc-audio-hydra/body "ecc-hydra")
@@ -39,6 +43,14 @@
 
 (autoload 'ecc-audio "ecc-audio-ui" "Show the audio devices buffer." t)
 (autoload 'ecc-brightness "ecc-brightness-ui" "Show the brightness buffer." t)
+(autoload 'ecc-appearance "ecc-appearance-ui" "Show the appearance buffer." t)
+
+(ecc-define-module
+ :name "Appearance" :key "a" :domain 'appearance
+ :description "GTK / Qt / Font / Icon / Cursor"
+ :command #'ecc-appearance
+ :status #'ecc-appearance-status
+ :watch #'ecc-appearance-watch :unwatch #'ecc-appearance-unwatch)
 
 (ecc-define-module
  :name "Audio" :key "s" :domain 'audio

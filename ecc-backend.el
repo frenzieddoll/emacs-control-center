@@ -115,19 +115,32 @@ rather than signaled."
                          domain)))
      (t (apply fn (append args (list callback)))))))
 
-(defun ecc-subscribe (domain handler)
-  "Subscribe HANDLER to change events of DOMAIN's backend.
-Return a handle for `ecc-unsubscribe', or nil when the
-backend has no event source."
-  (let* ((b (ecc-backend-for domain))
-         (fn (and b (ecc-backend-usable-p b) (ecc-backend-subscribe b))))
-    (when fn (cons b (funcall fn handler)))))
+(defvar ecc-multi-target-domains '(appearance)
+  "Domains that use every usable backend at once instead of one.")
 
-(defun ecc-unsubscribe (handle)
-  "Cancel the subscription HANDLE."
-  (when handle
-    (let ((fn (ecc-backend-unsubscribe (car handle))))
-      (when fn (funcall fn (cdr handle))))))
+(defun ecc-domain-backends (domain)
+  "Return the usable backends DOMAIN works with right now."
+  (if (memq domain ecc-multi-target-domains)
+      (cl-remove-if-not #'ecc-backend-usable-p (ecc-backends domain))
+    (let ((b (ecc-backend-for domain)))
+      (and b (ecc-backend-usable-p b) (list b)))))
+
+(defun ecc-subscribe (domain handler)
+  "Subscribe HANDLER to change events of DOMAIN's backends.
+Return a list of subscriptions for `ecc-unsubscribe'; it is empty
+when no backend has an event source."
+  (delq nil
+        (mapcar (lambda (b)
+                  (let* ((fn (ecc-backend-subscribe b))
+                         (handle (and fn (funcall fn handler))))
+                    (and handle (cons b handle))))
+                (ecc-domain-backends domain))))
+
+(defun ecc-unsubscribe (subscriptions)
+  "Cancel SUBSCRIPTIONS returned by `ecc-subscribe'."
+  (dolist (sub subscriptions)
+    (let ((fn (ecc-backend-unsubscribe (car sub))))
+      (when fn (funcall fn (cdr sub))))))
 
 ;;;; Live updates
 
@@ -169,7 +182,7 @@ stays open until every owner has called `ecc-unwatch'."
       (setf (alist-get domain ecc--watches) watch)
       (let ((sub (ecc-subscribe domain (lambda (&rest _)
                                          (ecc--watch-schedule watch)))))
-        (if (and sub (cdr sub))
+        (if sub
             (setf (ecc--watch-subscription watch) sub)
           (setf (ecc--watch-poll-timer watch)
                 (run-at-time ecc-poll-interval ecc-poll-interval

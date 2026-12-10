@@ -484,6 +484,240 @@ SetBrightness calls write the sysfs file and are logged in `calls'."
                                   text))
           (should-not (string-match-p "never" text)))))))
 
+;;;; INI editing
+
+(require 'ecc-ini)
+
+(ert-deftest ecc-test-ini-preserves-unknown-content ()
+  (let* ((text "# comment\n[Settings]\ngtk-theme-name = Breeze\nfoo = bar\n\n[Other]\nx=1\n")
+         (new (ecc-ini-set text "Settings" "gtk-theme-name" "Adwaita")))
+    (should (equal new "# comment\n[Settings]\ngtk-theme-name = Adwaita\nfoo = bar\n\n[Other]\nx=1\n"))))
+
+(ert-deftest ecc-test-ini-adds-key-and-section ()
+  (let ((text "[Settings]\na = 1\n\n[Other]\nx=1\n"))
+    (should (equal (ecc-ini-set text "Settings" "b" "2")
+                   "[Settings]\na = 1\nb = 2\n\n[Other]\nx=1\n"))
+    (should (equal (ecc-ini-set text "New" "k" "v")
+                   "[Settings]\na = 1\n\n[Other]\nx=1\n\n[New]\nk = v\n"))
+    (should (equal (ecc-ini-set "" "S" "k" "v") "[S]\nk=v\n"))))
+
+(ert-deftest ecc-test-ini-key-is-not-prefix-matched ()
+  (let ((text "[S]\nstyle_extra=1\nstyle=Old\n"))
+    (should (equal (ecc-ini-set text "S" "style" "New")
+                   "[S]\nstyle_extra=1\nstyle=New\n"))))
+
+(ert-deftest ecc-test-ini-parse ()
+  (let ((p (ecc-ini-parse "[A]\nk = v \n; c\n[B]\nk=\"q,1\"\n")))
+    (should (equal (ecc-ini-get p "A" "k") "v"))
+    (should (equal (ecc-ini-get p "B" "k") "\"q,1\""))))
+
+(ert-deftest ecc-test-ini-write-keeps-original-backup ()
+  (let* ((dir (make-temp-file "ecc-ini" t))
+         (file (expand-file-name "sub/a.ini" dir)))
+    (unwind-protect
+        (progn
+          (ecc-ini-update-file file '(("S" "k" "1")))
+          (should-not (file-exists-p (concat file ".ecc-orig")))
+          (ecc-ini-update-file file '(("S" "k" "2")))
+          (ecc-ini-update-file file '(("S" "k" "3")))
+          (should (equal (ecc-ini-read-file (concat file ".ecc-orig")) "[S]\nk=1\n"))
+          (should (equal (ecc-ini-read-file file) "[S]\nk=3\n"))
+          (should (equal (directory-files (file-name-directory file) nil "tmp")
+                         nil)))
+      (delete-directory dir t))))
+
+;;;; Appearance mapping
+
+(require 'ecc-appearance)
+(require 'ecc-gsettings)
+(require 'ecc-gtk)
+(require 'ecc-qtct)
+
+(ert-deftest ecc-test-gsettings-gvariant ()
+  (should (equal (ecc-gsettings-parse-value "'HackGen 12'") "HackGen 12"))
+  (should (equal (ecc-gsettings-parse-value "'it\\'s'") "it's"))
+  (should (equal (ecc-gsettings-parse-value "uint32 24") 24))
+  (should (equal (ecc-gsettings-parse-value "1.2") 1.2))
+  (should (equal (ecc-gsettings-format-value "it's") "'it\\'s'"))
+  (should (equal (ecc-gsettings-format-value 1.25) "1.25"))
+  (should (equal (ecc-gsettings-format-value 24) "24")))
+
+(ert-deftest ecc-test-gsettings-mapping ()
+  (let ((decoded (ecc-gsettings--decode '(("font-name" . "HackGen Bold 12")
+                                          ("color-scheme" . "prefer-dark")
+                                          ("cursor-theme" . "")
+                                          ("cursor-size" . 0)))))
+    (should (equal (alist-get 'font decoded) "HackGen Bold"))
+    (should (equal (alist-get 'font-size decoded) 12))
+    (should (eq (alist-get 'color-scheme decoded) 'dark))
+    (should-not (assq 'cursor-theme decoded))
+    (should-not (assq 'cursor-size decoded)))
+  (should (equal (ecc-gsettings--encode '((font-size . 11) (color-scheme . light))
+                                        '((font . "HackGen")))
+                 '(("color-scheme" . "'prefer-light'")
+                   ("font-name" . "'HackGen 11'")))))
+
+(ert-deftest ecc-test-gtk-mapping ()
+  (let ((decoded (ecc-gtk-decode
+                  (ecc-ini-parse "[Settings]\ngtk-font-name = Hackgen 14\ngtk-application-prefer-dark-theme = true\n"))))
+    (should (equal (alist-get 'font decoded) "Hackgen"))
+    (should (= 14 (alist-get 'font-size decoded)))
+    (should (eq 'dark (alist-get 'color-scheme decoded))))
+  (should (eq 'light (ecc-gtk--canonical 'color-scheme 'default)))
+  (should (equal (ecc-gtk-encode '((font . "HackGen") (color-scheme . dark)) '((font-size . 14)))
+                 '(("Settings" "gtk-application-prefer-dark-theme" "true")
+                   ("Settings" "gtk-font-name" "HackGen 14")))))
+
+(ert-deftest ecc-test-qtct-font ()
+  (let ((old "\"HackGen,10,-1,5,75,0,0,0,0,0,Bold\""))
+    (should (equal (ecc-qtct-parse-font old)
+                   '("HackGen" 10 "-1" "5" "75" "0" "0" "0" "0" "0" "Bold")))
+    (should (equal (ecc-qtct-format-font "qt5ct" "Noto Sans" 11 old)
+                   "\"Noto Sans,11,-1,5,75,0,0,0,0,0,Bold\""))
+    (should (equal (ecc-qtct-format-font "qt6ct" "Noto Sans" 11 nil)
+                   "\"Noto Sans,11,-1,5,400,0,0,0,0,0,0,0,0,0,0,1\""))
+    (should-error (ecc-qtct-format-font "qt5ct" "A,B" 11 nil)
+                  :type 'ecc-invalid-argument)))
+
+(ert-deftest ecc-test-qtct-color-scheme-needs-custom-palette ()
+  (should-not (assq 'qt-color-scheme
+                    (ecc-qtct-decode (ecc-ini-parse "[Appearance]\ncolor_scheme_path=/x.conf\ncustom_palette=false\n"))))
+  (should (equal "/x.conf"
+                 (alist-get 'qt-color-scheme
+                            (ecc-qtct-decode (ecc-ini-parse "[Appearance]\ncolor_scheme_path=/x.conf\ncustom_palette=true\n"))))))
+
+(ert-deftest ecc-test-appearance-validate ()
+  (should-error (ecc-appearance-validate '((font . ""))) :type 'ecc-invalid-argument)
+  (should-error (ecc-appearance-validate '((font-size . -1))) :type 'ecc-invalid-argument)
+  (should-error (ecc-appearance-validate '((color-scheme . blue))) :type 'ecc-invalid-argument)
+  (should-error (ecc-appearance-validate '((nonsense . 1))) :type 'ecc-invalid-argument)
+  (should (ecc-appearance-validate '((font . "A") (font-size . 10.5) (color-scheme . dark)))))
+
+;;;; Appearance end to end (temporary files, fake gsettings)
+
+(defconst ecc-test--fake-gsettings "#!/bin/sh
+db=\"$ECC_FAKE_GSETTINGS_DB\"
+case \"$1\" in
+  list-recursively)
+    for f in \"$db\"/*; do printf '%s %s %s\\n' \"$2\" \"$(basename \"$f\")\" \"$(cat \"$f\")\"; done ;;
+  list-keys) ls \"$db\" ;;
+  set)
+    if [ -e \"$db.fail-$3\" ]; then echo \"No such key '$3'\" >&2; exit 1; fi
+    printf '%s' \"$4\" > \"$db/$3\" ;;
+  monitor) sleep 1000 ;;
+esac
+")
+
+(defmacro ecc-test-with-appearance (&rest body)
+  "Run BODY with every appearance target pointed at temporary files."
+  (declare (indent 0))
+  `(let* ((root (make-temp-file "ecc-appearance" t))
+          (db (expand-file-name "db" root))
+          (script (expand-file-name "gsettings" root))
+          (process-environment (cons (concat "ECC_FAKE_GSETTINGS_DB=" db)
+                                     (cons "QT_QPA_PLATFORMTHEME=qt5ct"
+                                           process-environment)))
+          (ecc-gsettings-program script)
+          (ecc-gsettings--available t)
+          (ecc-gtk-config-directory root)
+          (ecc-qtct-config-directory root)
+          (ecc-appearance-target-names '(gsettings gtk3 qt5ct))
+          (ecc-appearance--snapshot nil)
+          (ecc--queues (make-hash-table :test #'equal))
+          (ecc--generations (make-hash-table :test #'equal))
+          (ecc--state (make-hash-table :test #'equal))
+          (ecc-state-changed-functions nil))
+     (unwind-protect
+         (progn
+           (make-directory db)
+           (with-temp-file script (insert ecc-test--fake-gsettings))
+           (set-file-modes script #o755)
+           (dolist (kv '(("font-name" . "'Old Sans 12'")
+                         ("color-scheme" . "'default'")
+                         ("icon-theme" . "'Adwaita'")
+                         ("gtk-theme" . "'Adwaita'")
+                         ("text-scaling-factor" . "1.0")))
+             (with-temp-file (expand-file-name (car kv) db) (insert (cdr kv))))
+           (make-directory (expand-file-name "gtk-3.0" root))
+           (with-temp-file (expand-file-name "gtk-3.0/settings.ini" root)
+             (insert "[Settings]\ngtk-theme-name = Breeze\ngtk-font-name = Old Sans 14\ngtk-enable-animations = false\n"))
+           (make-directory (expand-file-name "qt5ct" root))
+           (with-temp-file (expand-file-name "qt5ct/qt5ct.conf" root)
+             (insert "[Appearance]\nstyle=Breeze\n\n[Fonts]\ngeneral=\"Old Sans,10,-1,5,75,0,0,0,0,0,Bold\"\n\n[Interface]\nwheel_scroll_lines=3\n"))
+           ,@body)
+       (delete-directory root t))))
+
+(defun ecc-test--results-alist (results)
+  (mapcar (lambda (r) (cons (ecc-result-target r) (ecc-result-status r))) results))
+
+(ert-deftest ecc-test-appearance-apply-end-to-end ()
+  (ecc-test-with-appearance
+    (let ((results (ecc-await
+                    (lambda (cb)
+                      (ecc-appearance-set :font "New Sans" :font-size 11
+                                          :color-scheme 'dark :callback cb)))))
+      (should (equal (ecc-test--results-alist results)
+                     '((gsettings . ok) (gtk3 . restart-required)
+                       (qt5ct . restart-required))))
+      ;; Qt has no dark flag: reported, not silently dropped.
+      (should (string-match-p "not handled: Color Scheme"
+                              (ecc-result-message (nth 2 results))))
+      (should (equal (ecc-ini-read-file (expand-file-name "db/font-name" root))
+                     "'New Sans 11'"))
+      (should (equal (ecc-ini-read-file (expand-file-name "gtk-3.0/settings.ini" root))
+                     "[Settings]\ngtk-theme-name = Breeze\ngtk-font-name = New Sans 11\ngtk-enable-animations = false\ngtk-application-prefer-dark-theme = true\n"))
+      ;; Unknown fields of the Qt font and other sections are kept.
+      (should (equal (ecc-ini-read-file (expand-file-name "qt5ct/qt5ct.conf" root))
+                     "[Appearance]\nstyle=Breeze\n\n[Fonts]\ngeneral=\"New Sans,11,-1,5,75,0,0,0,0,0,Bold\"\n\n[Interface]\nwheel_scroll_lines=3\n"))
+      (ecc-test--wait (lambda () (equal (ecc-appearance-get 'gtk3 'font) "New Sans"))))))
+
+(ert-deftest ecc-test-appearance-toolkit-specific-only-to-toolkit ()
+  (ecc-test-with-appearance
+    (let ((results (ecc-await (lambda (cb) (ecc-appearance-apply
+                                            '((qt-style . "Fusion")) cb)))))
+      (should (equal (ecc-test--results-alist results)
+                     '((gsettings . unsupported) (gtk3 . unsupported)
+                       (qt5ct . restart-required)))))))
+
+(ert-deftest ecc-test-appearance-partial-failure ()
+  (ecc-test-with-appearance
+    (with-temp-file (concat db ".fail-color-scheme") (insert ""))
+    (let ((results (ecc-await (lambda (cb) (ecc-appearance-apply
+                                            '((color-scheme . light) (icon-theme . "Papirus"))
+                                            cb)))))
+      (should (eq 'error (ecc-result-status (nth 0 results))))
+      (should (string-match-p "color-scheme: No such key"
+                              (ecc-result-message (nth 0 results))))
+      ;; The other key of the same target and the other targets still applied.
+      (should (equal (ecc-ini-read-file (expand-file-name "db/icon-theme" root))
+                     "'Papirus'"))
+      (should (eq 'restart-required (ecc-result-status (nth 1 results)))))))
+
+(ert-deftest ecc-test-appearance-restore ()
+  (ecc-test-with-appearance
+    (ecc-await (lambda (cb) (ecc-appearance-apply '((font-size . 20) (gtk-theme . "X")) cb)))
+    (should (ecc-appearance-has-snapshot-p))
+    (let ((results (ecc-await #'ecc-appearance-restore)))
+      (should (cl-every (lambda (r) (memq (ecc-result-status r) '(ok restart-required)))
+                        results)))
+    (should (equal (ecc-ini-read-file (expand-file-name "db/font-name" root))
+                   "'Old Sans 12'"))
+    (should (equal (ecc-ini-read-file (expand-file-name "db/gtk-theme" root))
+                   "'Adwaita'"))
+    (should (string-match-p "gtk-theme-name = Breeze\ngtk-font-name = Old Sans 14"
+                            (ecc-ini-read-file (expand-file-name "gtk-3.0/settings.ini" root))))
+    (should (string-match-p "general=\"Old Sans,10,"
+                            (ecc-ini-read-file (expand-file-name "qt5ct/qt5ct.conf" root))))
+    (should-not (ecc-appearance-has-snapshot-p))))
+
+(ert-deftest ecc-test-appearance-plan-skips-equal-values ()
+  (ecc-test-with-appearance
+    (ecc-await #'ecc-appearance-read)
+    (let ((plan (ecc-appearance-plan '((font . "Old Sans") (gtk-theme . "Breeze")))))
+      (should (equal (plist-get (nth 0 plan) :changes) '((gtk-theme "Adwaita" "Breeze"))))
+      (should (null (plist-get (nth 1 plan) :changes)))
+      (should (equal (plist-get (nth 2 plan) :unsupported) '(gtk-theme))))))
+
 ;;;; Hydra
 
 (ert-deftest ecc-test-hydra-hint-survives-format ()
