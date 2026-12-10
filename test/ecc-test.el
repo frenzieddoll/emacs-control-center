@@ -586,6 +586,22 @@ SetBrightness calls write the sysfs file and are logged in `calls'."
                  (alist-get 'qt-color-scheme
                             (ecc-qtct-decode (ecc-ini-parse "[Appearance]\ncolor_scheme_path=/x.conf\ncustom_palette=true\n"))))))
 
+(ert-deftest ecc-test-qtct-theme-source ()
+  (cl-flet ((src (theme desktop)
+              (let ((process-environment
+                     (append (list (if theme (concat "QT_QPA_PLATFORMTHEME=" theme)
+                                     "QT_QPA_PLATFORMTHEME")
+                                   (concat "XDG_CURRENT_DESKTOP=" desktop))
+                             process-environment)))
+                (list (ecc-qtct-qt-theme-source)
+                      (and (ecc-qtct--note "qt5ct") t)))))
+    (should (equal (src "qt5ct" "ewm") '(qtct nil)))
+    (should (equal (src "xdgdesktopportal" "ewm:GNOME") '(gtk3 t)))
+    (should (equal (src "xdgdesktopportal" "ewm:gnome") '(gtk3 t)))
+    (should (equal (src "gtk3" "ewm") '(gtk3 t)))
+    (should (equal (src "xdgdesktopportal" "ewm") '(nil t)))
+    (should (equal (src nil "ewm") '(nil t)))))
+
 (ert-deftest ecc-test-appearance-validate ()
   (should-error (ecc-appearance-validate '((font . ""))) :type 'ecc-invalid-argument)
   (should-error (ecc-appearance-validate '((font-size . -1))) :type 'ecc-invalid-argument)
@@ -717,6 +733,213 @@ esac
       (should (equal (plist-get (nth 0 plan) :changes) '((gtk-theme "Adwaita" "Breeze"))))
       (should (null (plist-get (nth 1 plan) :changes)))
       (should (equal (plist-get (nth 2 plan) :unsupported) '(gtk-theme))))))
+
+;;;; Bluetooth
+
+(require 'ecc-dbus)
+(require 'ecc-bluetooth)
+(require 'ecc-bluez)
+
+(defvar ecc-test--bt nil
+  "Mock Bluetooth state: plist with :powered :discovering :devices.
+:devices is an alist of id -> plist of device flags.")
+
+(defun ecc-test--bt-snapshot ()
+  (cons (list (ecc-bluetooth-adapter-create
+               :id "/hci0" :name "hci" :address "AA:AA:AA:AA:AA:AA"
+               :powered (plist-get ecc-test--bt :powered)
+               :discovering (plist-get ecc-test--bt :discovering)))
+        (mapcar (lambda (e)
+                  (let ((p (cdr e)))
+                    (ecc-bluetooth-device-create
+                     :id (car e) :adapter "/hci0"
+                     :address (plist-get p :address) :name (plist-get p :name)
+                     :icon (plist-get p :icon)
+                     :paired (plist-get p :paired) :trusted (plist-get p :trusted)
+                     :connected (plist-get p :connected)
+                     :blocked (plist-get p :blocked) :battery (plist-get p :battery))))
+                (plist-get ecc-test--bt :devices))))
+
+(defun ecc-test--bt-set (id prop value)
+  (let ((cell (assoc id (plist-get ecc-test--bt :devices))))
+    (setcdr cell (plist-put (cdr cell) prop value))))
+
+(defun ecc-test--bt-backend ()
+  (cl-flet ((op (name fn)
+              (lambda (&rest args)
+                (let ((cb (car (last args)))
+                      (args (butlast args)))
+                  (ecc-test--op (cons name args)
+                                (lambda () (apply fn args)) cb)))))
+    (ecc-backend-create
+     :name 'mock :domain 'bluetooth :available-p (lambda () t)
+     :capabilities '(list power discovery connect pair trust)
+     :operations
+     (list :list (lambda (cb) (ecc-test--later cb (ecc-ok (ecc-test--bt-snapshot))))
+           :set-powered (op 'power (lambda (_a on) (setq ecc-test--bt (plist-put ecc-test--bt :powered on))))
+           :set-discovery (op 'scan (lambda (_a on) (setq ecc-test--bt (plist-put ecc-test--bt :discovering on))))
+           :pair (op 'pair (lambda (d) (ecc-test--bt-set d :paired t)))
+           :set-trusted (op 'trust (lambda (d on) (ecc-test--bt-set d :trusted on)))
+           :connect (op 'connect (lambda (d) (ecc-test--bt-set d :connected t)))
+           :disconnect (op 'disconnect (lambda (d) (ecc-test--bt-set d :connected nil)))))))
+
+(defmacro ecc-test-with-bluetooth (&rest body)
+  "Run BODY with a mock Bluetooth backend."
+  (declare (indent 0))
+  `(let ((ecc--backends nil)
+         (ecc--selected-backends nil)
+         (ecc--queues (make-hash-table :test #'equal))
+         (ecc--generations (make-hash-table :test #'equal))
+         (ecc--state (make-hash-table :test #'equal))
+         (ecc-state-changed-functions nil)
+         (ecc-bluetooth-backend nil)
+         (ecc-bluetooth-adapter nil)
+         (ecc-bluetooth-show-unnamed nil)
+         (ecc-bluetooth-trust-on-pair t)
+         (ecc-bluetooth-discovery-timeout nil)
+         (ecc-test--log nil)
+         (ecc-test--fail nil)
+         (ecc-test--bt
+          (list :powered t :discovering nil
+                :devices (list (list "/hci0/kbd" :name "Keyboard" :address "11:11:11:11:11:11"
+                                     :icon "input-keyboard" :paired t :trusted t
+                                     :connected t :battery 80)
+                               (list "/hci0/hp" :name "Headphones" :address "22:22:22:22:22:22"
+                                     :icon "audio-headphones" :paired t :trusted t)
+                               (list "/hci0/new" :name "Speaker" :address "33:33:33:33:33:33"
+                                     :icon "audio-card")
+                               (list "/hci0/anon" :address "44:44:44:44:44:44")))))
+     (ecc-register-backend (ecc-test--bt-backend))
+     (unwind-protect (progn ,@body)
+       (ecc-bluetooth--cancel-discovery-timer))))
+
+(defun ecc-test--bt-run (fn &rest args)
+  "Call FN with ARGS and a callback, wait, and return the result."
+  (ecc-await (lambda (cb) (apply fn (append args (list cb))))))
+
+(ert-deftest ecc-test-bluetooth-list-and-status ()
+  (ecc-test-with-bluetooth
+    (should (equal (ecc-bluetooth-status) "loading..."))
+    (ecc-await #'ecc-bluetooth-list)
+    (should (equal (mapcar #'ecc-bluetooth-device-label (ecc-bluetooth-visible-devices))
+                   '("Keyboard" "Headphones" "Speaker")))
+    (should (equal (ecc-bluetooth-status) "Keyboard (80%)"))
+    (let ((ecc-bluetooth-show-unnamed t))
+      (should (= 4 (length (ecc-bluetooth-visible-devices)))))
+    (should (equal (ecc-bluetooth-device-kind (ecc-bluetooth-find-device "/hci0/hp"))
+                   "Headset"))
+    (should (ecc-bluetooth-find-device "22:22:22:22:22:22"))))
+
+(ert-deftest ecc-test-bluetooth-connect-pairs-and-trusts-first ()
+  (ecc-test-with-bluetooth
+    (ecc-test--bt-run #'ecc-bluetooth-connect "/hci0/new")
+    (should (equal (reverse ecc-test--log)
+                   '((pair "/hci0/new") (trust "/hci0/new" t) (connect "/hci0/new"))))
+    (should (ecc-bluetooth-device-connected (ecc-bluetooth-find-device "/hci0/new")))
+    (should-not (ecc-bluetooth-busy "/hci0/new"))
+    ;; An already paired device is only connected.
+    (setq ecc-test--log nil)
+    (ecc-test--bt-run #'ecc-bluetooth-connect "/hci0/hp")
+    (should (equal ecc-test--log '((connect "/hci0/hp"))))))
+
+(ert-deftest ecc-test-bluetooth-failure-stops-chain-and-rereads ()
+  (ecc-test-with-bluetooth
+    (setq ecc-test--fail '(pair))
+    (should-error (ecc-test--bt-run #'ecc-bluetooth-connect "/hci0/new")
+                  :type 'ecc-error)
+    (should (equal ecc-test--log '((pair "/hci0/new"))))
+    (should (string-match-p "mock failure" (ecc-state-get 'bluetooth 'error)))
+    (should (ecc-bluetooth-devices))))
+
+(ert-deftest ecc-test-bluetooth-busy-while-running ()
+  (ecc-test-with-bluetooth
+    (let (seen)
+      (add-hook 'ecc-state-changed-functions
+                (lambda (_d key value)
+                  (when (eq key 'busy) (push (copy-tree value) seen))))
+      (ecc-test--bt-run #'ecc-bluetooth-disconnect "/hci0/kbd")
+      (should (member '(("/hci0/kbd" . disconnect)) seen))
+      (should-not (ecc-bluetooth-busy "/hci0/kbd")))))
+
+(ert-deftest ecc-test-bluetooth-disconnect-noop-and-missing-device ()
+  (ecc-test-with-bluetooth
+    (ecc-test--bt-run #'ecc-bluetooth-disconnect "/hci0/hp")
+    (should-not ecc-test--log)
+    (should-error (ecc-test--bt-run #'ecc-bluetooth-connect "/hci0/gone")
+                  :type 'ecc-error)
+    (should-error (ecc-bluetooth-connect nil) :type 'ecc-invalid-argument)))
+
+(ert-deftest ecc-test-bluetooth-power-and-scan ()
+  (ecc-test-with-bluetooth
+    (ecc-test--bt-run #'ecc-bluetooth-set-powered 'toggle nil)
+    (should (equal ecc-test--log '((power "/hci0" nil))))
+    (should (equal (ecc-bluetooth-status) "Off"))
+    ;; Scanning needs power.
+    (should-error (ecc-test--bt-run #'ecc-bluetooth-set-discovery t nil)
+                  :type 'ecc-error)
+    (ecc-test--bt-run #'ecc-bluetooth-set-powered t nil)
+    (let ((ecc-bluetooth-discovery-timeout 0.05))
+      (ecc-test--bt-run #'ecc-bluetooth-set-discovery 'toggle nil)
+      (should (ecc-bluetooth-adapter-discovering (ecc-bluetooth-default-adapter)))
+      (should (string-match-p "scanning" (ecc-bluetooth-status)))
+      ;; The scan stops by itself after the timeout.
+      (ecc-test--wait (lambda () (not (plist-get ecc-test--bt :discovering))))
+      (should (equal (car ecc-test--log) '(scan "/hci0" nil))))))
+
+(ert-deftest ecc-test-bluez-decode ()
+  (let* ((objs '(("/org/bluez/hci0"
+                  (("org.bluez.Adapter1"
+                    (("Address" ("C4:BD:E5:72:85:11")) ("Name" ("host"))
+                     ("Alias" ("My PC")) ("Powered" (t)) ("Discovering" (nil))))))
+                 ("/org/bluez/hci0/dev_D2"
+                  (("org.bluez.Device1"
+                    (("Address" ("D2:2D:21:49:AB:C6")) ("Name" ("HHKB"))
+                     ("Alias" ("HHKB")) ("Icon" ("input-keyboard")) ("Paired" (t))
+                     ("Trusted" (t)) ("Blocked" (nil)) ("Connected" (t))
+                     ("Adapter" ("/org/bluez/hci0"))))
+                   ("org.bluez.Battery1" (("Percentage" (100))))))
+                 ("/org/bluez/hci0/dev_44"
+                  (("org.bluez.Device1"
+                    (("Address" ("44:44:44:44:44:44")) ("Alias" ("44-44-44-44-44-44"))
+                     ("Paired" (nil)) ("Connected" (nil)) ("RSSI" (-70))
+                     ("Adapter" ("/org/bluez/hci0"))))))))
+         (decoded (ecc-bluez-decode-objects objs))
+         (a (car (car decoded)))
+         (kbd (nth 0 (cdr decoded)))
+         (anon (nth 1 (cdr decoded))))
+    (should (equal (ecc-bluetooth-adapter-name a) "My PC"))
+    (should (ecc-bluetooth-adapter-powered a))
+    (should (equal (ecc-bluetooth-device-name kbd) "HHKB"))
+    (should (equal (ecc-bluetooth-device-battery kbd) 100))
+    (should (ecc-bluetooth-device-connected kbd))
+    (should (equal (ecc-bluetooth-device-adapter kbd) "/org/bluez/hci0"))
+    ;; An alias derived from the address is not a name.
+    (should-not (ecc-bluetooth-device-name anon))
+    (should (equal (ecc-bluetooth-device-rssi anon) -70))))
+
+(ert-deftest ecc-test-bluez-change-filter ()
+  (should (ecc-bluez--interesting-change-p "org.bluez.Device1" '(("Connected" (t)))))
+  (should-not (ecc-bluez--interesting-change-p "org.bluez.Device1" '(("RSSI" (-60)))))
+  (should-not (ecc-bluez--interesting-change-p "org.bluez.MediaTransport1"
+                                               '(("Volume" (10))))))
+
+(ert-deftest ecc-test-dbus-error-routing ()
+  "Errors of asynchronous calls reach the callback of that call only."
+  (let ((ecc-dbus--pending (make-hash-table :test #'equal))
+        got)
+    (puthash '(:serial :system 7) (lambda (r) (push r got)) ecc-dbus--pending)
+    (cl-letf (((symbol-function 'dbus-event-bus-name) (lambda (_) :system))
+              ((symbol-function 'dbus-event-serial-number) #'identity))
+      (ecc-dbus--on-error 8 '(dbus-error "org.bluez.Error.Failed" "other call"))
+      (should-not got)
+      (ecc-dbus--on-error 7 '(dbus-error "org.bluez.Error.Failed" "Page Timeout")))
+    (should (= 1 (length got)))
+    (should (equal (ecc-result-message (car got)) "Failed: Page Timeout"))
+    (should (= 0 (hash-table-count ecc-dbus--pending)))
+    (should (eq (ecc-result-status
+                 (ecc-dbus-error-result
+                  '(dbus-error "org.freedesktop.DBus.Error.NoReply" "no reply")))
+                'timeout))))
 
 ;;;; Hydra
 

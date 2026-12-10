@@ -104,6 +104,17 @@ add a predicate here.")
   "Seconds `ecc-await' waits for an asynchronous operation."
   :type 'number)
 
+(defun ecc--wait (seconds)
+  "Wait up to SECONDS while running timers, process output and D-Bus events.
+D-Bus replies arrive as special input events, which only reading
+input dispatches, so this reads events like `dbus-call-method' does
+and puts any other input back for later."
+  (let ((event (let ((inhibit-redisplay t) unread-command-events)
+                 (read-event nil nil seconds))))
+    (when event
+      (setq unread-command-events
+            (append unread-command-events (list event))))))
+
 (defun ecc-await (start &optional timeout)
   "Call START with a callback and wait for its result.
 START is a function of one argument, the callback.  Return the
@@ -115,7 +126,7 @@ TIMEOUT seconds (default `ecc-sync-timeout')."
     (while (not done)
       (when (> (float-time) deadline)
         (signal 'ecc-timeout (list "ecc-await")))
-      (accept-process-output nil 0.02))
+      (ecc--wait 0.02))
     (if (ecc-ok-p result)
         (ecc-result-value result)
       (ecc-result-signal result))))

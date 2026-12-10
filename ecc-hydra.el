@@ -1,4 +1,4 @@
-;;; ecc-hydra.el --- Remote-control style Hydras  -*- lexical-binding: t; -*-
+;;; ecc-hydra.el --- Remote-control style Hydras  -*- lexical-binding: t; byte-compile-docstring-max-column: 100; -*-
 
 ;; This file is not part of GNU Emacs.
 ;; SPDX-License-Identifier: GPL-3.0-or-later
@@ -19,10 +19,12 @@
 (require 'ecc-backend)
 (require 'ecc-audio)
 (require 'ecc-brightness)
+(require 'ecc-bluetooth)
 
 (declare-function ecc "ecc-dashboard")
 (declare-function ecc-audio "ecc-audio-ui")
 (declare-function ecc-brightness "ecc-brightness-ui")
+(declare-function ecc-bluetooth "ecc-bluetooth-ui")
 
 (defvar ecc-hydra--active nil
   "Symbol of the ecc Hydra currently open, or nil.")
@@ -39,7 +41,8 @@
   (dolist (d domains)
     (pcase d
       ('audio (ecc-audio-watch 'ecc-hydra))
-      ('brightness (ecc-brightness-watch 'ecc-hydra)))))
+      ('brightness (ecc-brightness-watch 'ecc-hydra))
+      ('bluetooth (ecc-bluetooth-watch 'ecc-hydra)))))
 
 (defun ecc-hydra--unwatch-all ()
   "Stop every watch held by the Hydra front end."
@@ -83,6 +86,10 @@ doubled."
   "Return the brightness status line for Hydra hints."
   (ecc-hydra--escape (ecc-brightness-status)))
 
+(defun ecc-hydra--bluetooth-line ()
+  "Return the Bluetooth status line for Hydra hints."
+  (ecc-hydra--escape (ecc-bluetooth-status)))
+
 (defhydra ecc-audio-hydra (:color red :hint nil
                            :body-pre (ecc-hydra--open 'ecc-audio-hydra 'audio)
                            :post (ecc-hydra--close))
@@ -124,20 +131,41 @@ doubled."
   ("s" ecc-brightness :color blue)
   ("q" nil :color blue))
 
+(defhydra ecc-bluetooth-hydra (:color red :hint nil
+                               :body-pre (ecc-hydra--open 'ecc-bluetooth-hydra
+                                                          'bluetooth)
+                               :post (ecc-hydra--close))
+  "
+ Bluetooth Remote
+ %s(ecc-hydra--bluetooth-line)
+
+ _o_: Power on/off   _c_: Connect      _s_: Detailed settings
+ _S_: Scan           _d_: Disconnect   _q_: Quit
+"
+  ("o" ecc-bluetooth-toggle-power)
+  ("S" ecc-bluetooth-toggle-scan)
+  ("c" ecc-bluetooth-connect-device :color blue)
+  ("d" ecc-bluetooth-disconnect-device :color blue)
+  ("s" ecc-bluetooth :color blue)
+  ("q" nil :color blue))
+
 (defhydra ecc-remote-hydra (:color blue :hint nil
                             :body-pre (ecc-hydra--open 'ecc-remote-hydra
-                                                       'audio 'brightness)
+                                                       'audio 'brightness
+                                                       'bluetooth)
                             :post (ecc-hydra--close))
   "
  Desktop Remote
  Audio:      %s(ecc-hydra--audio-line 'output)
  Brightness: %s(ecc-hydra--brightness-line)
+ Bluetooth:  %s(ecc-hydra--bluetooth-line)
 
- _a_: Audio       _b_: Brightness
+ _a_: Audio       _b_: Brightness   _t_: Bluetooth
  _s_: Settings    _q_: Quit
 "
   ("a" ecc-audio-hydra/body)
   ("b" ecc-brightness-hydra/body)
+  ("t" ecc-bluetooth-hydra/body)
   ("s" ecc)
   ("q" nil))
 

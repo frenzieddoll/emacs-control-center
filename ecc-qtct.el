@@ -7,7 +7,8 @@
 
 ;; Targets for qt5ct.conf and qt6ct.conf.  Qt applications only read
 ;; these files when the qt5ct/qt6ct platform theme is active
-;; (QT_QPA_PLATFORMTHEME), which the target reports as a note.  The
+;; (QT_QPA_PLATFORMTHEME), which the target reports as a note, as it
+;; does when Qt follows the GTK3 settings instead.  The
 ;; font is stored in QFont::toString form; only its family and size
 ;; fields are changed, the remaining fields are kept.
 
@@ -155,12 +156,36 @@ defaults for TOOL."
      (ecc-invalid-argument (ecc-fail 'error (error-message-string e)))
      (file-error (ecc-fail 'error (error-message-string e))))))
 
+(defconst ecc-qtct-gtk-desktops
+  '("GNOME" "X-CINNAMON" "UNITY" "MATE" "XFCE" "LXDE")
+  "Desktop names for which Qt picks its GTK3 platform theme.")
+
+(defun ecc-qtct-qt-theme-source ()
+  "Return where Qt applications take fonts and icons from.
+The symbol `qtct' means qt5ct/qt6ct, `gtk3' means the GTK3 settings:
+either directly, or through the xdgdesktopportal theme, which hands
+everything but dialogs to the theme of a GTK-based XDG_CURRENT_DESKTOP.
+nil means neither."
+  (let ((theme (getenv "QT_QPA_PLATFORMTHEME"))
+        (desktops (split-string (upcase (or (getenv "XDG_CURRENT_DESKTOP") ""))
+                                ":" t)))
+    (cond ((member theme '("qt5ct" "qt6ct")) 'qtct)
+          ((equal theme "gtk3") 'gtk3)
+          ((and (equal theme "xdgdesktopportal")
+                (cl-intersection desktops ecc-qtct-gtk-desktops
+                                 :test #'equal))
+           'gtk3))))
+
 (defun ecc-qtct--note (tool)
   "Explain when TOOL's file is probably ignored by Qt applications."
   (let ((theme (getenv "QT_QPA_PLATFORMTHEME")))
-    (unless (member theme (list tool "qt5ct" "qt6ct"))
-      (format "QT_QPA_PLATFORMTHEME is %s, so Qt apps may not read %s.conf"
-              (if theme (format "\"%s\"" theme) "unset") tool))))
+    (pcase (ecc-qtct-qt-theme-source)
+      ('qtct nil)
+      ('gtk3 (format "Qt apps follow the GTK3 settings (QT_QPA_PLATFORMTHEME=%s), \
+not %s.conf"
+                     theme tool))
+      (_ (format "QT_QPA_PLATFORMTHEME is %s, so Qt apps may not read %s.conf"
+                 (if theme (format "\"%s\"" theme) "unset") tool)))))
 
 (defun ecc-qtct--subscribe (tool handler)
   "Watch TOOL's configuration file and call HANDLER on changes."

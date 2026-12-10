@@ -36,14 +36,18 @@
 (require 'ecc-gsettings)
 (require 'ecc-gtk)
 (require 'ecc-qtct)
+(require 'ecc-bluetooth)
+(require 'ecc-bluez)
 
 (declare-function ecc-remote-hydra/body "ecc-hydra")
 (declare-function ecc-audio-hydra/body "ecc-hydra")
 (declare-function ecc-brightness-hydra/body "ecc-hydra")
+(declare-function ecc-bluetooth-hydra/body "ecc-hydra")
 
 (autoload 'ecc-audio "ecc-audio-ui" "Show the audio devices buffer." t)
 (autoload 'ecc-brightness "ecc-brightness-ui" "Show the brightness buffer." t)
 (autoload 'ecc-appearance "ecc-appearance-ui" "Show the appearance buffer." t)
+(autoload 'ecc-bluetooth "ecc-bluetooth-ui" "Show the Bluetooth buffer." t)
 
 (ecc-define-module
  :name "Appearance" :key "a" :domain 'appearance
@@ -66,6 +70,13 @@
  :status #'ecc-brightness-status
  :watch #'ecc-brightness-watch :unwatch #'ecc-brightness-unwatch)
 
+(ecc-define-module
+ :name "Bluetooth" :key "b" :domain 'bluetooth
+ :description "Adapter / Devices"
+ :command #'ecc-bluetooth
+ :status #'ecc-bluetooth-status
+ :watch #'ecc-bluetooth-watch :unwatch #'ecc-bluetooth-unwatch)
+
 (defun ecc--require-hydra ()
   "Load the Hydra front end or signal a user error."
   (unless (require 'ecc-hydra nil t)
@@ -84,6 +95,13 @@
   (interactive)
   (ecc--require-hydra)
   (ecc-audio-hydra/body))
+
+;;;###autoload
+(defun ecc-bluetooth-remote ()
+  "Open the Bluetooth Remote Hydra."
+  (interactive)
+  (ecc--require-hydra)
+  (ecc-bluetooth-hydra/body))
 
 ;;;###autoload
 (defun ecc-brightness-remote ()
