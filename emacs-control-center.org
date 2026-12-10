@@ -1,7 +1,7 @@
 #+TITLE: emacs-control-center 構想・基本設計書
 #+SUBTITLE: Emacsによるデスクトップ統合設定・リモコン型操作環境
 #+AUTHOR: emacs-control-center Project
-#+DATE: 2026-12-09
+#+DATE: 2026-12-11
 #+LANGUAGE: ja
 #+OPTIONS: toc:3 num:t ^:nil
 #+STARTUP: overview
@@ -107,42 +107,45 @@ Hydraを一度起動した後は、音量や輝度の上下操作を短いキー
 
 #+BEGIN_EXAMPLE
  Desktop Remote
+ Audio:      Built-in Audio   65% [#############-------]
+ Brightness: intel_backlight  40%
+ Bluetooth:  WF-1000XM5 (80%)
 
- [a] Audio       [b] Brightness
- [m] Media       [d] Devices
- [s] Settings    [q] Quit
+ a: Audio       b: Brightness   t: Bluetooth
+ s: Settings    q: Quit
 
- Audio Remote — Built-in Audio
- Volume: 65%  [#############-------]
+ Audio Remote
+ Out: Built-in Audio   65% [#############-------]
+ In:  Built-in Mic     80% [################----]
 
- [+] Raise       [-] Lower
- [m] Mute        [o] Output device
- [i] Input       [s] Detailed settings
- [q] Quit
+ +: Raise     o: Output device    M: Mute input
+ -: Lower     i: Input device     s: Detailed settings
+ m: Mute      q: Quit
 #+END_EXAMPLE
 
 キー操作例：=C-c d a + + + q= 。=C-c d= はユーザーが設定する起動キーの例であり、グローバルキーバインドを強制しない。
 
-*** Hydraのコード例
-以下は未実装のAPIを使用した設計例であり、そのまま実行できる完成コードではない。
+*** Hydraの実装（ecc-hydra.el）
+表示中の値はバックエンドから読み直した実状態であり、状態変化のたびにヒントを再描画する。
+Hydraを開いている間だけ対象領域のイベントを購読（ =ecc-watch= ）し、閉じると解除する。
 
 #+BEGIN_SRC emacs-lisp
-(defhydra control-center-audio-hydra (:color red :hint nil)
+(defhydra ecc-audio-hydra (:color red :hint nil
+                           :body-pre (ecc-hydra--open 'ecc-audio-hydra 'audio)
+                           :post (ecc-hydra--close))
   "
- Audio: %(control-center-audio-status)
- _+_: Raise     _o_: Output device
- _-_: Lower     _i_: Input device
- _m_: Mute      _s_: Settings
- _q_: Quit
-"
-  ("+" control-center-audio-increase)
-  ("-" control-center-audio-decrease)
-  ("m" control-center-audio-toggle-mute)
-  ("o" control-center-audio-select-output :color blue)
-  ("i" control-center-audio-select-input :color blue)
-  ("s" control-center-audio-settings :color blue)
+ Audio Remote
+ Out: %s(ecc-hydra--audio-line 'output)
+ ..."
+  ("+" ecc-audio-increase)
+  ("-" ecc-audio-decrease)
+  ("m" ecc-audio-toggle-mute)
+  ("o" ecc-audio-select-output :color blue)
+  ("s" ecc-audio :color blue)
   ("q" nil :color blue))
 #+END_SRC
+
+ヒントはlvにより再度 =format= に渡されるため、状態文字列中の =%= はエスケープする。
 
 *** 要件
 - 音量・輝度操作後もHydraを維持する。
@@ -153,23 +156,28 @@ Hydraを一度起動した後は、音量や輝度の上下操作を短いキー
 - 外部アプリにフォーカスしている場合のグローバル起動は各WMの責務とする。
 
 ** Control Center：詳細設定バッファ
-=M-x control-center= を起点として、各モジュールの設定バッファへ移動できるようにする。
+=M-x ecc= を起点として、各モジュールの設定バッファへ移動できるようにする。
+各モジュールは =ecc-define-module= で登録し、ダッシュボードは個々のモジュールを知らない。
 
 #+BEGIN_EXAMPLE
  *Control Center*
 
- a  Appearance     GTK / Qt / Font / Icon / Cursor
- s  Audio          Output / Input / Application streams
- b  Bluetooth      Devices / Connection
- n  Network        Interfaces / Wi-Fi
- d  Display        Supported display operations
- m  Storage        Mounted devices
- p  Power          Power status / Operations
- o  Applications   MIME defaults
- r  Printers       Printers / Jobs
+ a  Appearance  GTK / Qt / Font / Icon / Cursor        （実装済み）
+               HackGen 12 · dark · icons breeze
+ s  Audio       Output / Input devices                 （実装済み）
+               Built-in Audio   20% [####----------------]
+ l  Brightness  Backlight                              （実装済み）
+               Unavailable: none of the brightness backends is available
+ b  Bluetooth   Adapter / Devices                      （実装済み）
+               HHKB-Hybrid_2 (100%)
+ n  Network     Interfaces / Wi-Fi                     （予定）
+ m  Storage     Mounted devices                        （予定）
+ p  Power       Power status / Operations              （予定）
 
- RET: Open     g: Refresh     q: Quit
+ RET: Open   g: Refresh   q: Quit
 #+END_EXAMPLE
+
+利用できないモジュールは理由（Unavailable: ...）を表示し、他のモジュールの動作を妨げない。
 
 *** 詳細設定バッファの要件
 - 現在値・利用可能な選択肢・操作対象を表示する。
@@ -195,15 +203,15 @@ Hydraを一度起動した後は、音量や輝度の上下操作を短いキー
 ** 機能と操作方式
 | 機能 | Hydra | 詳細バッファ | 主なバックエンド候補 |
 |------+-------+--------------+----------------------|
-| 音量・ミュート | 主 | 対応 | wpctl / pactl |
-| 音声デバイス・プロファイル | 選択 | 主 | WirePlumber / PipeWire / pactl |
+| 音量・ミュート | 主 | 対応 | pactl（実装済み）/ wpctl |
+| 音声デバイス・プロファイル | 選択 | 主 | pactl（実装済み）/ WirePlumber |
 | アプリ単位の音声 | 任意 | 主 | PipeWire / pactl |
-| 輝度 | 主 | 対応 | brightnessctl |
+| 輝度 | 主 | 対応 | brightnessctl / logind（実装済み） |
 | メディア再生 | 主 | 任意 | MPRIS / playerctl |
-| GTK・Qt外観 | 任意 | 主 | GSettings / qt5ct / qt6ct |
+| GTK・Qt外観 | 任意 | 主 | GSettings / GTK3・GTK4 settings.ini / qt5ct / qt6ct（実装済み） |
 | フォント・アイコン・カーソル | 任意 | 主 | Fontconfig / XDG / toolkit設定 |
-| Bluetooth | 選択 | 主 | BlueZ |
-| ネットワーク | 選択 | 主 | NetworkManager / iwd / networkd |
+| Bluetooth | 選択 | 主 | BlueZ（D-Bus、実装済み） |
+| ネットワーク | 選択 | 主 | iwd（優先）/ NetworkManager / networkd |
 | ストレージ | 任意 | 主 | UDisks2 |
 | 電源 | 主 | 対応 | systemd-logind / UPower |
 | デフォルトアプリ | 不要 | 主 | XDG MIME |
@@ -220,7 +228,8 @@ Hydraを一度起動した後は、音量や輝度の上下操作を短いキー
 - デフォルトデバイス変更と既存ストリームの移動は別操作として扱う。
 - 音量上限はパッケージの操作方針として設定可能にする（初期案100%）。
 
-WirePlumberを利用するバックエンドの例：
+実装済みのバックエンドはpactl（ =pactl -f json= による列挙、 =pactl subscribe= によるイベント）である。
+WirePlumberを利用するバックエンドの例（未実装）：
 #+BEGIN_SRC sh
 wpctl status
 wpctl get-volume @DEFAULT_AUDIO_SINK@
@@ -269,6 +278,23 @@ GTKとQtは異なる外観設定の仕組みを持つため、共通設定とツ
 
 GDKはGTKの低レイヤー基盤であるため、独立したテーマ管理対象としては扱わない。
 
+*** 実装済みの適用先
+| 適用先 | 対象ファイル・機構 | 備考 |
+|--------+--------------------+------|
+| gsettings | org.gnome.desktop.interface | フォント名とサイズは font-name に合成。color-scheme は prefer-dark / prefer-light / default |
+| gtk3 / gtk4 | ~/.config/gtk-N.0/settings.ini | 実行中のアプリには反映されないため「再起動が必要」を返す |
+| qt5ct / qt6ct | ~/.config/qtNct/qtNct.conf | QFont文字列はファミリーとサイズのみ変更し、他の項目は保持 |
+
+- 設定ファイルは書式（コメント・未知の項目・区切りの空白）を保持し、一時ファイル経由で置き換える。初回の書き込み時に =FILE.ecc-orig= を一度だけ保存する。
+- 適用後に読み直して反映を確認し、適用先ごとに成功・再起動必要・未対応・失敗を返す。直前の適用は =R= で元に戻せる。
+
+*** Qtとポータルの共存
+=QT_QPA_PLATFORMTHEME=xdgdesktopportal= （ファイル選択をポータル経由にする設定）ではqt5ct/qt6ctは読まれない。
+xdgdesktopportalテーマはダイアログ以外を =XDG_CURRENT_DESKTOP= から選んだ土台のテーマに委譲し、GNOME等のGTK系デスクトップ名が含まれるとGTK3テーマ（GTK3の設定）を使う。
+このため =XDG_CURRENT_DESKTOP= に =GNOME= を追加（例： =ewm:GNOME= ）すると、ファイル選択はポータル、フォント・アイコンはGTK3設定、という共存ができる（Qt5・Qt6とも実機確認済み）。
+ポータルは名前を前から順に探すため、先頭の名前の =*-portals.conf= はそのまま使われる。
+eccはこの構成を判定し、qt5ct/qt6ctの欄に「QtはGTK3の設定に従う」旨を表示する。
+
 *** 一括適用の仕様
 - 外部バックエンドから現在値と候補を取得する。
 - 共通設定をバックエンドごとのネイティブな形式に変換する。
@@ -297,25 +323,36 @@ GDKはGTKの低レイヤー基盤であるため、独立したテーマ管理�
 
 * API設計
 ** 領域固有の公開API
-以下は命名・インターフェースの構想であり、確定済みAPIではない。
+名前空間は =ecc-= とする。操作はすべて非同期で、最後の引数CALLBACKに結果（ =ecc-result= ）を渡す。
+結果は status（ok / error / unsupported / unavailable / timeout / restart-required / invalid-argument）、value、message、target を持つ。
+同期的に値が欲しい場合は =ecc-await= で包む（失敗時は =ecc-error= の派生エラーをsignalする）。
 
 #+BEGIN_SRC emacs-lisp
-(control-center-audio-get-volume)
-(control-center-audio-set-volume 50)
-(control-center-audio-change-volume 5)
-(control-center-audio-toggle-mute)
-(control-center-audio-list-output-devices)
-(control-center-audio-set-default-output device-id)
+;; Audio（KINDは output / input、DEVICE nilは既定デバイス）
+(ecc-audio-list-devices 'output callback)
+(ecc-audio-set-volume 50 'output nil callback)
+(ecc-audio-change-volume 5 'output nil callback)
+(ecc-audio-set-mute 'toggle 'output nil callback)
+(ecc-audio-set-default 'output "alsa_output.pci-..." callback)
 
-(control-center-brightness-change 5)
-(control-center-bluetooth-list-devices)
-(control-center-bluetooth-connect device-id)
+;; Brightness
+(ecc-brightness-change 5 nil callback)
 
-(control-center-appearance-get 'gtk 'font)
-(control-center-appearance-apply
- :font "HackGen" :font-size 11
- :color-scheme 'dark :icon-theme "Papirus-Dark"
- :gtk-theme "Adwaita-dark" :qt-style "Fusion")
+;; Bluetooth（DEVICEはバックエンドのID。BlueZではD-Busオブジェクトパス）
+(ecc-bluetooth-list callback)
+(ecc-bluetooth-connect device-id callback)   ; 未ペアならペア→信頼→接続
+(ecc-bluetooth-set-powered 'toggle nil callback)
+
+;; Appearance
+(ecc-appearance-get 'gsettings 'font)   ; 適用先ごとの現在値
+(ecc-appearance-set :font "HackGen" :font-size 11
+                    :color-scheme 'dark :icon-theme "Papirus-Dark"
+                    :gtk-theme "Adwaita-dark" :qt-style "Fusion"
+                    :callback callback)
+(ecc-appearance-restore callback)
+
+;; 同期呼び出し
+(ecc-await (lambda (cb) (ecc-audio-list-devices 'output cb)))
 #+END_SRC
 
 単純な設定値は共通のget/setで扱えるが、ペアリング、ストリーム移動、音量の相対操作などは領域固有のAPIにする。
@@ -325,33 +362,38 @@ GDKはGTKの低レイヤー基盤であるため、独立したテーマ管理�
 各領域のバックエンドは利用可能性、対応機能、読み出し・操作・必要に応じたイベント購読を公開する。
 
 #+BEGIN_SRC emacs-lisp
-;; インターフェース設計例
-(cl-defstruct control-center-backend
-  name
-  domain
-  available-p
-  capabilities
-  operations
-  subscribe
-  unsubscribe)
+(cl-defstruct ecc-backend
+  name           ; 例：pactl
+  domain         ; 例：audio
+  available-p    ; 利用可能か判定する関数
+  capabilities   ; 例：(list-devices volume relative-volume mute events)
+  operations     ; 操作のplist：:list-devices FN :set-volume FN ...
+  subscribe      ; イベント購読（HANDLER）→ ハンドル
+  unsubscribe)   ; ハンドルを受けて購読解除
+
+(ecc-register-backend (ecc-backend-create :name 'pactl :domain 'audio ...))
 #+END_SRC
 
-実際の実装形式はcl-defstruct、cl-defgeneric、関数テーブル等から選ぶ。
+cl-defstructと操作のplist（関数テーブル）で実装した。
 - バックエンドはモジュール単位で差し替え可能にする。
 - ユーザーによる明示指定を優先し、自動検出をフォールバックとする。
 - 複数のサービスが存在する場合も、同じリソースに重複して変更要求を送らない。
 - バックエンドの非対応機能を無理に共通化せず、capabilitiesで公開する。
+- 選択は =ecc-DOMAIN-backend= （ユーザー指定）、なければ登録順で最初に利用可能なもの。
+- Appearanceのように複数の外部機構へ同時に適用する領域は =ecc-multi-target-domains= に登録し、利用可能な全バックエンドを使う。
+- 利用可否の判定でD-Busのサービスを起動しない（ =dbus-ping= ではなく名前の所有者の有無で判定する）。
 
 ** パッケージの設定例
 #+BEGIN_SRC emacs-lisp
-;; 将来のユーザー設定例。変数・関数は仮称。
-(setq control-center-audio-backend 'wpctl
-      control-center-audio-volume-step 5
-      control-center-audio-max-volume 100
-      control-center-brightness-step 5)
+;; 実装済みの変数・コマンド。詳しくはREADME.org。
+(require 'ecc)
+(setq ecc-audio-volume-step 5
+      ecc-audio-max-volume 100
+      ecc-brightness-step 5
+      ecc-bluetooth-discovery-timeout 30)
 
-(global-set-key (kbd "C-c d") #'control-center-remote)
-(global-set-key (kbd "C-c s") #'control-center)
+(keymap-global-set "C-c d" #'ecc-remote)
+(keymap-global-set "C-c s" #'ecc)
 #+END_SRC
 
 * 状態更新と非同期処理
@@ -366,6 +408,14 @@ GDKはGTKの低レイヤー基盤であるため、独立したテーマ管理�
    -> Update presentation cache
    -> Refresh Hydra and detailed buffer
 #+END_EXAMPLE
+
+** 実装方式
+- 同一リソースへの操作は =ecc-queue-push= の資源別キューで直列化する。
+- 一覧の取得には世代番号を付け、古い応答でキャッシュを上書きしない。
+- 操作の成否にかかわらず、操作後は実状態を読み直す。
+- キャッシュ（ =ecc-state-put= ）は表示用で、変化時に =ecc-state-changed-functions= を呼ぶ。UIはこれを受けて再描画する。
+- =ecc-watch= / =ecc-unwatch= は表示中のフロントエンドが共有する購読で、バックエンドのイベントがあればそれを、なければ =ecc-poll-interval= ごとの再取得を使う。最後の利用者が離れると解除する。
+- 非同期D-Bus呼び出しは =ecc-dbus-call= で行い、エラー応答（タイムアウトを含む）もシリアル番号で呼び出し元のコールバックへ返す。
 
 ** 連続操作の要件
 - Emacsのメインループを長時間ブロックしない。
@@ -409,110 +459,123 @@ API不足・保守状況・互換性の問題がある場合に限り、上流�
   - 依存（dash、transient）が増える。
   - 同じ目的のパッケージを二重に導入しないため、bluetooth.elへの導線も設けない。
 
-* パッケージ構成案
+* パッケージ構成
+load-pathとautoloadを単純にするため、フラットなファイル配置とした。名前空間は =ecc-= 。
+
 #+BEGIN_EXAMPLE
 emacs-control-center/
-  control-center.el
-  control-center-core.el
-  control-center-backend.el
-  ui/
-    cc-dashboard.el
-    cc-hydra.el
-    cc-widget.el
-  modules/
-    cc-audio.el
-    cc-brightness.el
-    cc-appearance.el
-    cc-media.el
-    cc-bluetooth.el
-    cc-network.el
-    cc-storage.el
-    cc-power.el
-    cc-applications.el
-    cc-printers.el
-    cc-display.el
-  backends/
-    cc-wpctl.el
-    cc-pactl.el
-    cc-brightnessctl.el
-    cc-gsettings.el
-    cc-qtct.el
-    cc-fontconfig.el
-    cc-mpris.el
-    cc-bluez.el
-    cc-networkmanager.el
-    cc-iwd.el
-    cc-networkd.el
-    cc-udisks.el
-    cc-logind.el
-    cc-xdg.el
-    cc-cups.el
-  tests/
-  README.org
-  LICENSE
-  Makefile
+  ecc.el                 入口。モジュール登録・Hydra起動コマンド
+  ;; 共通基盤
+  ecc-core.el            結果型・エラー・キュー・世代番号・状態キャッシュ・ecc-await
+  ecc-backend.el         バックエンド登録・選択・購読（ecc-watch）
+  ecc-process.el         非同期CLI実行（引数リスト、stderr分離、タイムアウト）
+  ecc-dbus.el            非同期D-Bus呼び出し（エラー応答の振り分け）
+  ecc-ini.el             書式を保持するINI編集
+  ;; UI
+  ecc-dashboard.el       M-x ecc
+  ecc-hydra.el           Hydra（hydra導入時のみ）
+  ecc-audio-ui.el  ecc-brightness-ui.el  ecc-appearance-ui.el  ecc-bluetooth-ui.el
+  ;; 領域
+  ecc-audio.el  ecc-brightness.el  ecc-appearance.el  ecc-bluetooth.el
+  ;; バックエンド
+  ecc-pactl.el           Audio
+  ecc-brightnessctl.el   Brightness
+  ecc-logind.el          Brightness（sysfs + logind SetBrightness）
+  ecc-gsettings.el       Appearance
+  ecc-gtk.el             Appearance（GTK3/GTK4 settings.ini）
+  ecc-qtct.el            Appearance（qt5ct/qt6ct）
+  ecc-bluez.el           Bluetooth
+  test/ecc-test.el       ERT
+  README.org  LICENSE  Makefile
 #+END_EXAMPLE
 
-ディレクトリ構成は論理的な責務を示す案である。Emacsのパッケージ配布・load-path・autoload生成方法に合わせ、必要ならフラットなファイル配置に変更する。
-ファイル名や公開シンボルには十分に固有なprefixを用い、他パッケージとの衝突を避ける。
+今後の追加予定：ecc-network.el / ecc-iwd.el、ecc-storage.el / ecc-udisks.el、ecc-power.el（logind / UPower）。
 
 * 開発ロードマップ
-** TODO Phase 0：設計と調査
-- [ ] 外部バックエンドの操作API・利用可能性・設定所有者を確認する。
-- [ ] 既存EmacsパッケージのAPI、ライセンス、依存関係を確認する。
-- [ ] 対応Emacsバージョン、配布形式、ライセンスを決定する。
+** DONE Phase 0：設計と調査
+- [X] 外部バックエンドの操作API・利用可能性・設定所有者を確認する。
+- [X] 既存EmacsパッケージのAPI、ライセンス、依存関係を確認する。（bluetooth.elの判断は「採用判断の記録」）
+- [X] 対応Emacsバージョン、ライセンスを決定する。（Emacs 29.1以上、GPL-3.0-or-later）
 
-** TODO Phase 1：共通基盤とAudio
-- [ ] バックエンド登録・capabilities・エラー表現を設計する。
-- [ ] Audio領域APIとwpctl等のバックエンドを実装する。
-- [ ] Audio Hydraを実装する。
-- [ ] デフォルト出力・入力選択、詳細バッファを実装する。
-- [ ] 非同期処理・操作順序・状態更新を検証する。
+** DONE Phase 1：共通基盤とAudio
+- [X] バックエンド登録・capabilities・エラー表現を設計する。
+- [X] Audio領域APIとpactlバックエンドを実装する。（wpctlは未実装）
+- [X] Audio Hydraを実装する。
+- [X] デフォルト出力・入力選択、詳細バッファを実装する。
+- [X] 非同期処理・操作順序・状態更新を検証する。
 
-** TODO Phase 2：Brightnessと統合UI
-- [ ] brightnessctlバックエンドを実装する。
-- [ ] Brightness Hydraを実装する。
-- [ ] メインのDesktop Remote HydraとControl Centerダッシュボードを実装する。
-- [ ] モジュールの遅延読み込み、依存不足時の表示を検証する。
+** DONE Phase 2：Brightnessと統合UI
+- [X] brightnessctlバックエンドを実装する。（logindバックエンドも追加）
+- [X] Brightness Hydraを実装する。
+- [X] メインのDesktop Remote HydraとControl Centerダッシュボードを実装する。
+- [X] モジュールの遅延読み込み、依存不足時の表示を検証する。
 
-** TODO Phase 3：Appearance
-- [ ] GSettingsとGTK設定の取得・反映を実装する。
-- [ ] Qt5/Qt6の設定機構との接続を実装する。
-- [ ] Fontconfig等による候補列挙を実装する。
-- [ ] 共通設定とツールキット固有設定を分離した詳細UIを実装する。
-- [ ] 差分表示、複数バックエンドへの適用、部分的失敗の表示を検証する。
+** DONE Phase 3：Appearance
+- [X] GSettingsとGTK設定の取得・反映を実装する。
+- [X] Qt5/Qt6の設定機構との接続を実装する。
+- [X] Fontconfig等による候補列挙を実装する。
+- [X] 共通設定とツールキット固有設定を分離した詳細UIを実装する。
+- [X] 差分表示、複数バックエンドへの適用、部分的失敗の表示を検証する。
 
-** TODO Phase 4：Bluetooth
-- [ ] BlueZとの連携を実装する。
-- [ ] デバイス選択UI、詳細バッファを実装する。
-- [ ] デバイスの接続・切断イベントと状態更新を検証する。
+** DONE Phase 4：Bluetooth
+- [X] BlueZとの連携を実装する。（D-Bus直接。ペアリング中のみエージェント登録）
+- [X] デバイス選択UI、詳細バッファを実装する。
+- [X] デバイスの接続・切断イベントと状態更新を検証する。
+- [ ] PIN・パスキー入力が必要な機器でのペアリングを実機で確認する。
 
-** TODO Phase 5：追加モジュール・公開
-- [ ] MPRIS、Network、Storage、Power等を必要性に応じて追加する。
-- [ ] WMなしの通常のEmacsセッションでも起動できることを検証する。
-- [ ] README、ユーザー設定例、バックエンド対応表を整備する。
-- [ ] パッケージ配布と自動テストを整備する。
+** TODO Phase 5：Network（iwd優先）
+- [ ] iwdのD-Bus API（net.connman.iwd）でデバイス・既知ネットワーク・スキャン結果を取得する。
+- [ ] Wi-Fiの選択・接続・切断・既知ネットワークの削除を実装する。
+- [ ] パスフレーズ入力をiwdのエージェント機構に委ね、Emacsでは保存・ログ出力しない。
+- [ ] 詳細バッファ、Hydra、ダッシュボードへ組み込む。
+- [ ] NetworkManagerバックエンドは後回しとする。
+
+** TODO Phase 6：Storage
+- [ ] UDisks2でブロックデバイス・ファイルシステムを一覧する。
+- [ ] マウント・アンマウント・取り外し（電源断）を実装し、取り外しは確認する。
+- [ ] マウント先をDiredで開けるようにする。
+
+** TODO Phase 7：Power
+- [ ] UPowerで電池・電源の状態を表示する。
+- [ ] 電源プロファイル（power-profiles-daemon等）を切り替える。
+- [ ] logindでサスペンド・ハイバネート・再起動・電源断を要求し、確認する。
+
+** TODO Phase 8：後回しのモジュール
+- [ ] Media（MPRIS / playerctl）
+- [ ] Applications（XDG MIME）
+- [ ] Printers（CUPS）
+- [ ] Display
+- [ ] Audio：wpctlバックエンド、アプリ単位の音声
+- [ ] Network：NetworkManagerバックエンド
+
+** TODO Phase 9：公開
+- [X] WMなしの通常のEmacsセッションでも起動できることを検証する。
+- [X] README、ユーザー設定例、バックエンド対応表を整備する。
+- [ ] パッケージ配布（MELPA等）の要否を決める。
+- [ ] 自動テスト（CI）を整備する。
 
 * テスト計画・受け入れ基準
 ** 自動テスト
 ERTを利用し、外部サービスを直接変更しないモックバックエンドを用意する。
-- [ ] APIの入力検証とcapabilitiesの判定。
-- [ ] CLI引数・D-Busデータ変換・外部設定の読み書き。
-- [ ] バックエンド未導入、停止、タイムアウト、非対応操作。
-- [ ] 連続操作の順序、古い応答の排除、外部状態変更の反映。
-- [ ] Appearance一括変更の成功・部分失敗・未対応項目の結果。
-- [ ] 一時ファイルによる設定形式の保持・変更前の値の復元。
-- [ ] UIを閉じたときのイベント購読・タイマーの解除。
+- [X] APIの入力検証とcapabilitiesの判定。
+- [X] CLI引数・D-Busデータ変換・外部設定の読み書き。
+- [X] バックエンド未導入、停止、タイムアウト、非対応操作。
+- [X] 連続操作の順序、古い応答の排除、外部状態変更の反映。
+- [X] Appearance一括変更の成功・部分失敗・未対応項目の結果。
+- [X] 一時ファイルによる設定形式の保持・変更前の値の復元。
+- [X] UIを閉じたときのイベント購読・タイマーの解除。
+
+=make test= で実行する（62件）。外部サービスには触れない（偽のgsettings、一時ディレクトリ、モックバックエンドを使用）。
 
 ** 初期版の受け入れ基準
-- [ ] EWM/EXWMがインストールされていなくてもコアを読み込める。
-- [ ] Hydraがなくても詳細設定バッファと非対話APIを利用できる。
-- [ ] Audio Hydraで連続入力しても操作が失われず、実際の音量が表示に反映される。
-- [ ] 詳細設定バッファで音声の入出力デバイスを選択できる。
-- [ ] 輝度の上下操作が可能な機器で正しく動作する。
-- [ ] GTK・Qtの対応環境で外観・フォントを一括変更でき、反映状況を確認できる。
-- [ ] 未対応バックエンドがあっても他のモジュールが動作する。
-- [ ] 外部バックエンドが状態の正本であり、Emacs再起動時に実状態を読み直す。
+- [X] EWM/EXWMがインストールされていなくてもコアを読み込める。
+- [X] Hydraがなくても詳細設定バッファと非対話APIを利用できる。
+- [X] Audio Hydraで連続入力しても操作が失われず、実際の音量が表示に反映される。
+- [X] 詳細設定バッファで音声の入出力デバイスを選択できる。
+- [ ] 輝度の上下操作が可能な機器で正しく動作する。（バックライトのある機器で未確認）
+- [X] GTK・Qtの対応環境で外観・フォントを一括変更でき、反映状況を確認できる。
+- [X] 未対応バックエンドがあっても他のモジュールが動作する。
+- [X] 外部バックエンドが状態の正本であり、Emacs再起動時に実状態を読み直す。
 
 * 他プロジェクトとの境界
 | プロジェクト | 責務 |
@@ -524,11 +587,11 @@ ERTを利用し、外部サービスを直接変更しないモックバック�
 本パッケージは他の2プロジェクトへの依存を持たない。外部のWM設定やPortal実装から、必要に応じて公開コマンドを利用することは妨げない。
 
 * 未決定事項・実装上の留意点
-- 最低対応Emacsバージョン、ライセンス、正式な名前空間、配布方法は未決定。
-- Hydraのヒント表示方式、詳細バッファの具体的な描画ライブラリ、同期/非同期APIの公開契約はプロトタイプで決定する。
+- 決定済み：Emacs 29.1以上、GPL-3.0-or-later、名前空間 =ecc-= 、非同期API＋ =ecc-await= 、詳細バッファはtabulated-list-mode / special-mode。
+- 未決定：配布方法（MELPA等）。
 - 各外部バックエンドの対応バージョン、設定書き込み形式、イベント通知、権限要件を実装時に確認する。
 - Qt/GTK外観の完全な統一と、異なる環境間の全機能同等性は保証しない。
-- 本文中のAPI・UI・ファイル名は設計例であり、実装済みではない。CLI例も対象環境での動作確認が必要である。
+- 「実装済み」と記した箇所以外のAPI・UI・CLI例は設計例であり、対象環境での動作確認が必要である。
 
 * プロジェクトの定義
 emacs-control-centerは、Linuxデスクトップの外部システムサービスに対し、Emacs Lisp API、Hydraによるリモコン型操作、専用バッファによる詳細設定を提供する、WM非依存の統合フロントエンドである。

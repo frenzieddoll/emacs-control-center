@@ -79,7 +79,7 @@
 
 (defun ecc--require-hydra ()
   "Load the Hydra front end or signal a user error."
-  (unless (require 'ecc-hydra nil t)
+  (unless (and (require 'hydra nil t) (require 'ecc-hydra nil t))
     (user-error "The Hydra front end needs the `hydra' package")))
 
 ;;;###autoload

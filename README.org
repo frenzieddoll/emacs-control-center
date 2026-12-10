@@ -1,0 +1,210 @@
+#+TITLE: emacs-control-center (ecc)
+#+LANGUAGE: ja
+#+OPTIONS: toc:2 ^:nil
+
+Linuxデスクトップのシステムサービス（音声、輝度、外観、Bluetooth など）を、
+Emacsから共通の操作体系で扱うための、WM非依存のフロントエンドです。
+
+- *Hydra* によるリモコン型の連続操作（ =C-c d a + + + q= のように）
+- *詳細バッファ* による一覧・選択・設定
+- 同じ機能を *Elisp API* からも利用可能
+
+実際の状態と設定は外部のバックエンド（PipeWire、BlueZ、GSettings など）が持ちます。
+Emacsは変更を要求し、バックエンドから読み直した実状態を表示するだけです。
+EWM・EXWM・Sway・GNOME・通常のEmacsなど、どの環境でも、対応するバックエンドがあれば動作します。
+
+設計の詳細は [[file:emacs-control-center.org][emacs-control-center.org]] を参照してください。
+
+* 機能と対応バックエンド
+| モジュール | ダッシュボードのキー | 内容 | バックエンド | 必要なもの |
+|------------+------+------+--------------+------------|
+| Audio | =s= | 出力・入力デバイスの選択、音量、ミュート | pactl | PipeWire（pipewire-pulse）または PulseAudio |
+| Brightness | =l= | バックライトの輝度 | brightnessctl / logind | brightnessctl、または systemd-logind |
+| Appearance | =a= | GTK・Qtのフォント、配色、アイコン、カーソル、テーマを一括設定 | gsettings / GTK3・GTK4 settings.ini / qt5ct / qt6ct | 使う機構のみ |
+| Bluetooth | =b= | アダプタの電源・スキャン、ペアリング、接続・切断 | BlueZ（D-Bus） | bluetoothd、D-Bus対応のEmacs |
+
+利用できないモジュールはダッシュボードに理由が表示され、他のモジュールは通常どおり動作します。
+
+今後の予定：Network（iwd）、Storage（UDisks2）、Power（UPower / logind）。
+
+* 必要環境
+- Emacs 29.1 以上
+- [[https://github.com/abo-abo/hydra][hydra]]（任意。Hydraによるリモコン操作に使用。なくても詳細バッファとAPIは使えます）
+- 各モジュールのバックエンド（上の表）
+
+* インストール
+#+begin_src sh
+git clone https://github.com/frenzieddoll/emacs-control-center.git ~/projects/lisp/emacs-control-center
+#+end_src
+
+** leaf
+#+begin_src emacs-lisp
+(leaf ecc
+  :load-path "~/projects/lisp/emacs-control-center"
+  :require t
+  :bind (("C-c d" . ecc-remote)   ; Desktop Remote（Hydra）
+         ("C-c s" . ecc))         ; Control Center ダッシュボード
+  :custom ((ecc-audio-volume-step . 5)
+           (ecc-audio-max-volume . 100)))
+#+end_src
+
+** use-package
+#+begin_src emacs-lisp
+(use-package ecc
+  :load-path "~/projects/lisp/emacs-control-center"
+  :bind (("C-c d" . ecc-remote)
+         ("C-c s" . ecc)))
+#+end_src
+
+** 素のEmacs
+#+begin_src emacs-lisp
+(add-to-list 'load-path "~/projects/lisp/emacs-control-center")
+(require 'ecc)
+(keymap-global-set "C-c d" #'ecc-remote)
+(keymap-global-set "C-c s" #'ecc)
+#+end_src
+
+* 使い方
+** コマンド
+| コマンド | 内容 |
+|----------+------|
+| =M-x ecc= | Control Center ダッシュボード |
+| =M-x ecc-remote= | Desktop Remote（Hydra） |
+| =M-x ecc-audio-remote= / =ecc-brightness-remote= / =ecc-bluetooth-remote= | 各モジュールのHydra |
+| =M-x ecc-audio= / =ecc-brightness= / =ecc-appearance= / =ecc-bluetooth= | 各モジュールの詳細バッファ |
+| =ecc-audio-increase= / =ecc-audio-decrease= / =ecc-audio-toggle-mute= | 音量操作（メディアキー等に割り当て可能） |
+| =ecc-brightness-increase= / =ecc-brightness-decrease= | 輝度操作 |
+| =ecc-bluetooth-toggle-power= / =ecc-bluetooth-connect-device= | Bluetooth操作 |
+
+** Desktop Remote（Hydra）
+#+begin_example
+ Desktop Remote
+ Audio:      Built-in Audio   65% [#############-------]
+ Brightness: intel_backlight  40%
+ Bluetooth:  WF-1000XM5 (80%)
+
+ a: Audio       b: Brightness   t: Bluetooth
+ s: Settings    q: Quit
+#+end_example
+
+Hydraを開いている間は、外部での変更（他のアプリでの音量変更など）も表示に反映されます。
+
+** 詳細バッファのキー
+*** Audio（ =M-x ecc-audio= ）
+| キー | 動作 |
+|------+------|
+| =RET= / =d= | 既定のデバイスにする |
+| =+= / =-= / =v= | 音量を上げる / 下げる / 値を指定 |
+| =m= | ミュート切り替え |
+| =M= | モニターソースの表示切り替え |
+| =g= | 再読み込み |
+
+*** Brightness（ =M-x ecc-brightness= ）
+=+= / =-= で増減、 =v= で値を指定、 =RET= で操作対象のデバイスにする、 =g= で再読み込み。
+
+*** Appearance（ =M-x ecc-appearance= ）
+設定項目 × 適用先（GSettings、GTK3、GTK4、qt5ct、qt6ct）の表で現在値を比較し、まとめて変更します。
+
+| キー | 動作 |
+|------+------|
+| =RET= / =e= | 値を編集（候補から補完） |
+| =k= / =DEL= | その項目の未適用の変更を取り消す |
+| =U= | すべての未適用の変更を取り消す |
+| === | 適用先ごとの変更内容を確認 |
+| =a= / =C-c C-c= | 確認して適用 |
+| =R= | 直前の適用を元に戻す |
+| =g= | 再読み込み |
+
+- 適用後に読み直して、適用先ごとに「成功」「再起動が必要」「非対応」「失敗」を表示します。
+- 設定ファイルはコメントや未知の項目を保ったまま書き換え、一時ファイル経由で置き換えます。
+- 初めて書き換えるときに、元のファイルを =FILE.ecc-orig= として一度だけ保存します。
+- Emacs自身のテーマ・フォントは対象外です。
+
+*** Bluetooth（ =M-x ecc-bluetooth= ）
+| キー | 動作 |
+|------+------|
+| =RET= | 接続 / 切断の切り替え |
+| =c= / =d= | 接続（未ペアならペアリング→信頼→接続） / 切断 |
+| =P= | ペアリングのみ |
+| =t= / =B= | 信頼 / ブロックの切り替え |
+| =x= | デバイスを削除（確認あり） |
+| =o= | アダプタの電源 |
+| =s= | スキャン開始・停止（ =ecc-bluetooth-discovery-timeout= 秒で自動停止） |
+| =u= | 名前のないデバイスの表示切り替え |
+| =i= | 詳細バッファ |
+| =g= | 再読み込み |
+
+PINやパスキーが必要な機器では、ペアリング中だけEmacsをBlueZのエージェントとして登録し、ミニバッファで入力・確認します。
+
+* 主な設定
+| 変数 | 既定値 | 内容 |
+|------+--------+------|
+| =ecc-audio-volume-step= | 5 | 音量の増減幅（%） |
+| =ecc-audio-max-volume= | 100 | eccから設定する音量の上限（%） |
+| =ecc-audio-show-monitors= | nil | 入力一覧にモニターソースを表示 |
+| =ecc-brightness-step= | 5 | 輝度の増減幅（%） |
+| =ecc-brightness-min= | 1 | 輝度の下限（%）。0で真っ暗になるのを防ぐ |
+| =ecc-brightness-device= | nil | 操作するバックライト（nilは最初のもの） |
+| =ecc-appearance-target-names= | nil | Appearanceの適用先を限定（nilは利用可能なすべて） |
+| =ecc-bluetooth-adapter= | nil | 使うアダプタのアドレス（nilは最初のもの） |
+| =ecc-bluetooth-discovery-timeout= | 30 | スキャンの自動停止（秒、nilで停止しない） |
+| =ecc-bluetooth-trust-on-pair= | t | ペアリング後に信頼済みにする |
+| =ecc-DOMAIN-backend= | nil | バックエンドの明示指定（例： =ecc-audio-backend= ）。nilは自動検出 |
+| =ecc-poll-interval= | 2 | イベントのないバックエンドを表示中に再取得する間隔（秒） |
+
+* Elisp API
+操作はすべて非同期で、最後の引数のコールバックに結果（ =ecc-result= ）が渡されます。
+結果の status は =ok= 、 =error= 、 =unsupported= 、 =unavailable= 、 =timeout= 、 =restart-required= 、 =invalid-argument= のいずれかです。
+
+#+begin_src emacs-lisp
+;; 音量を30%にして結果を表示
+(ecc-audio-set-volume 30 'output nil #'ecc-report)
+
+;; 同期的に値を得る（失敗時は ecc-error の派生エラー）
+(ecc-await (lambda (cb) (ecc-audio-list-devices 'output cb)))
+
+;; 外観を一括変更
+(ecc-appearance-set :font "HackGen" :font-size 11 :color-scheme 'dark
+                    :icon-theme "Papirus-Dark"
+                    :callback (lambda (r) (message "%S" (ecc-result-value r))))
+
+;; Bluetoothデバイスに接続（アドレスでも指定可）
+(ecc-bluetooth-connect
+ (ecc-bluetooth-device-id (ecc-bluetooth-find-device "88:C9:E8:FD:D5:A5"))
+ #'ecc-report)
+#+end_src
+
+状態の変化は =ecc-state-changed-functions= （引数：DOMAIN KEY VALUE）で受け取れます。
+
+* ヒント
+** Qtのファイル選択をポータル経由にしつつ、外観をGTKに揃える
+=QT_QPA_PLATFORMTHEME=xdgdesktopportal= のときQtはqt5ct/qt6ctを読みません。
+=XDG_CURRENT_DESKTOP= に =GNOME= を加えると、ファイル選択はポータル、フォント・アイコンはGTK3の設定、という形で共存できます。
+eccのAppearanceでGTK3を変更すれば、Qtアプリにも反映されます。
+
+#+begin_src sh
+export QT_QPA_PLATFORMTHEME=xdgdesktopportal
+export XDG_CURRENT_DESKTOP=ewm:GNOME   # 先頭は使っているデスクトップ名
+#+end_src
+
+WMが =XDG_CURRENT_DESKTOP= を上書きする場合は、Emacs側で設定し直します（EWMの例）：
+
+#+begin_src emacs-lisp
+(defun my/ewm-qt-use-gtk-settings (&rest _)
+  (let ((v "XDG_CURRENT_DESKTOP=ewm:GNOME"))
+    (setenv "XDG_CURRENT_DESKTOP" "ewm:GNOME")
+    (call-process "systemctl" nil 0 nil "--user" "set-environment" v)
+    (call-process "dbus-update-activation-environment" nil 0 nil v)))
+(advice-add 'ewm--handle-environment :after #'my/ewm-qt-use-gtk-settings)
+#+end_src
+
+* 開発
+#+begin_src sh
+make compile   # 警告をエラーとしてバイトコンパイル
+make test      # ERT（外部サービスには触れません）
+#+end_src
+
+ディレクトリ構成とアーキテクチャは設計書の「パッケージ構成」「全体アーキテクチャ」を参照してください。
+
+* ライセンス
+GPL-3.0-or-later。 [[file:LICENSE][LICENSE]] を参照してください。
