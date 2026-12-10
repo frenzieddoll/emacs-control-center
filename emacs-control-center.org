@@ -1,0 +1,529 @@
+#+TITLE: emacs-control-center 構想・基本設計書
+#+SUBTITLE: Emacsによるデスクトップ統合設定・リモコン型操作環境
+#+AUTHOR: emacs-control-center Project
+#+DATE: 2026-12-09
+#+LANGUAGE: ja
+#+OPTIONS: toc:3 num:t ^:nil
+#+STARTUP: overview
+
+* プロジェクト概要
+** 背景
+Linuxのデスクトップ環境では、音声、ディスプレイ、外観、ネットワーク、Bluetoothなどの設定・操作が複数のアプリケーションに分散している。
+Emacsにも個別のシステム操作パッケージは存在するが、これらを共通の操作体系で扱う統合フロントエンドを構築したい。
+
+本プロジェクトはEWMを利用する過程で生まれた構想であるが、EWMへの依存は一切持たない。
+EXWM、Sway、Hyprland、GNOME、KDE、通常のEmacsなどでも、対応する外部バックエンドが利用可能であれば動作する汎用Emacsパッケージを目指す。
+
+** 目的
+- Linuxの外部システムサービスに対する操作・設定UIをEmacsに集約する。
+- Hydraによるテレビのリモコンのような反復操作と、専用バッファによる詳細設定を提供する。
+- GTK・Qt5・Qt6のフォント、アイコン、外観などを可能な範囲で一括設定する。
+- 同じ機能を非対話的なElisp APIからも利用可能にする。
+- システムの管理・設定の保存・ハードウェア制御は既存の外部バックエンドに委譲する。
+
+** 非目的
+- ウィンドウマネージャー、Waylandコンポジタ、音声サーバー、ネットワークデーモンの再実装。
+- Emacs自身の設定を行う新しいGUIの作成。
+- 独自のシステム設定データベースや常駐デーモンの導入。
+- 通知デーモン、Polkit認証エージェント、独自の権限昇格機構の実装。
+- XDG Desktop Portalバックエンドの実装（別プロジェクトの責務）。
+- 全Linux環境で同一の機能を無条件に保証すること。
+
+* 基本設計原則
+| 原則 | 内容 |
+|------+------|
+| WM Independent | EWMを含む特定のWMへの依存をゼロとする |
+| UI Only | 既存の外部機構へのフロントエンドを構築する |
+| API First | UIに依存しないElisp APIを先に設計する |
+| Multiple Frontends | Hydra、詳細バッファ、Elisp APIを同じ機能に接続する |
+| Backend Reuse | CLI、D-Bus、既存パッケージ、標準設定形式を再利用する |
+| External Source of Truth | システム状態の正本を外部に置く |
+| Configuration as Code | パッケージ自身の設定・自動化はElispで記述する |
+| Keyboard First | キーボード中心の操作を優先する |
+| Optional Dependencies | 利用する機能の依存だけを読み込む |
+
+** UIの実装範囲
+EmacsやEWM自身で設定可能な項目に対して、新たな設定GUIは作成しない。
+一方で、GTK、Qt、PipeWireなどの外部システムに対しては、直接Elispから操作できるAPIが存在する場合でも、利用者が共通の操作体系で扱えるようにUIを提供してよい。
+
+このため、「Elispで設定できるか否か」だけでUIの要否を判断しない。設定対象の所有者、外部システムとの境界、操作頻度、実行時の選択や確認の必要性を判断基準とする。
+
+| 対象 | 方針 |
+|------+------|
+| Emacsのテーマ・フォント・キーマップ | init.el等で直接設定 |
+| EWM固有の設定 | EWM側で管理。本パッケージの対象外 |
+| GTK・Qtの外観設定 | 外部設定に対する統合UIとAPI |
+| 音量・輝度 | Hydraによる即時操作とAPI |
+| 音声・Bluetooth・Wi-Fiデバイス | 実行時の選択UIとAPI |
+| 管理者権限を要する操作 | 原則としてユーザーが外部CLIで実施 |
+
+** 状態の所有権
+- 永続的なシステム設定と実際のデバイス状態は外部バックエンドが所有する。
+- Emacs側は読み出し、表示、変更要求、結果確認を担当する。
+- UI描画用キャッシュ、編集中の未確定値、実行中ジョブ、エラー状態は一時的に保持してよい。
+- パッケージ自身のキーバインド、音量の刻み幅、バックエンド選択などは通常のElisp設定として管理する。
+- 外部の設定値をinit.elから適用することも可能とする。ただし、UIによる変更を自動的にinit.elへ書き戻さない。起動時の設定再適用はユーザーが明示的に選ぶ。
+
+* 全体アーキテクチャ
+#+BEGIN_EXAMPLE
+  Hydra / Quick Control     Control Center Buffer      User Elisp
+             |                        |                     |
+             +------------------------+---------------------+
+                                      |
+                               Application API
+                                      |
+                        Domain modules / capabilities
+                                      |
+                              Backend adapters
+                 +-----------+--------+---------+-----------+
+                 |           |                  |           |
+                CLI        D-Bus           Config files  Existing Elisp
+                 |           |                  |           |
+          PipeWire / BlueZ / NetworkManager / GSettings / Qt / etc.
+#+END_EXAMPLE
+
+** Presentation Layer
+Hydraと詳細設定バッファを独立したフロントエンドとして提供する。
+両者は共通APIに依存し、互いの実装には依存しない。Hydraから詳細設定へ遷移する場合も、公開コマンドを経由する。
+
+** Application API / Domain Layer
+音声、輝度、外観、Bluetoothなどの領域ごとに意味の明確なAPIを設ける。
+引数検証、機能の利用可否、処理順序、複数バックエンドの一括適用などを扱う。
+UI固有の処理、外部CLIの具体的な出力形式、D-Busの通信詳細は持たない。
+
+** Backend Adapter Layer
+外部システムのAPI、CLI、設定形式を領域APIに接続する。
+利用可能な機能を明示し、外部システムのエラーを統一された形式で返す。
+既存のEmacsパッケージが適切な非対話APIを持つ場合は、それを利用してもよい。
+
+** External System Backend
+システムの実状態、設定の永続化、デバイス検出、ハードウェア制御を担当する。
+例：PipeWire、WirePlumber、GSettings、Qtプラットフォームテーマ、BlueZ、NetworkManager、systemd-logind。
+
+* ユーザーインターフェース
+** Quick Control：Hydra
+頻繁に使用する操作を反復入力可能なキーマップとして提供する。
+Hydraを一度起動した後は、音量や輝度の上下操作を短いキーで連続実行できるようにする。
+
+#+BEGIN_EXAMPLE
+ Desktop Remote
+
+ [a] Audio       [b] Brightness
+ [m] Media       [d] Devices
+ [s] Settings    [q] Quit
+
+ Audio Remote — Built-in Audio
+ Volume: 65%  [#############-------]
+
+ [+] Raise       [-] Lower
+ [m] Mute        [o] Output device
+ [i] Input       [s] Detailed settings
+ [q] Quit
+#+END_EXAMPLE
+
+キー操作例：=C-c d a + + + q= 。=C-c d= はユーザーが設定する起動キーの例であり、グローバルキーバインドを強制しない。
+
+*** Hydraのコード例
+以下は未実装のAPIを使用した設計例であり、そのまま実行できる完成コードではない。
+
+#+BEGIN_SRC emacs-lisp
+(defhydra control-center-audio-hydra (:color red :hint nil)
+  "
+ Audio: %(control-center-audio-status)
+ _+_: Raise     _o_: Output device
+ _-_: Lower     _i_: Input device
+ _m_: Mute      _s_: Settings
+ _q_: Quit
+"
+  ("+" control-center-audio-increase)
+  ("-" control-center-audio-decrease)
+  ("m" control-center-audio-toggle-mute)
+  ("o" control-center-audio-select-output :color blue)
+  ("i" control-center-audio-select-input :color blue)
+  ("s" control-center-audio-settings :color blue)
+  ("q" nil :color blue))
+#+END_SRC
+
+*** 要件
+- 音量・輝度操作後もHydraを維持する。
+- 現在値、ミュート状態、操作対象などを表示する。
+- デバイス選択などはcompleting-readで行い、必要に応じてHydraを終了する。
+- 詳細設定の公開コマンドを呼び出せるようにする。
+- Hydraはオプショナルな依存関係とし、未導入でも他の機能が動作する。
+- 外部アプリにフォーカスしている場合のグローバル起動は各WMの責務とする。
+
+** Control Center：詳細設定バッファ
+=M-x control-center= を起点として、各モジュールの設定バッファへ移動できるようにする。
+
+#+BEGIN_EXAMPLE
+ *Control Center*
+
+ a  Appearance     GTK / Qt / Font / Icon / Cursor
+ s  Audio          Output / Input / Application streams
+ b  Bluetooth      Devices / Connection
+ n  Network        Interfaces / Wi-Fi
+ d  Display        Supported display operations
+ m  Storage        Mounted devices
+ p  Power          Power status / Operations
+ o  Applications   MIME defaults
+ r  Printers       Printers / Jobs
+
+ RET: Open     g: Refresh     q: Quit
+#+END_EXAMPLE
+
+*** 詳細設定バッファの要件
+- 現在値・利用可能な選択肢・操作対象を表示する。
+- 利用不能な機能について理由を表示する。
+- 即時適用と明示的な適用を機能に応じて使い分ける。
+- 外部状態の更新を反映する。編集中の値と外部の実状態は区別する。
+- 失敗した操作について、対象、原因、適用済みの項目を確認できるようにする。
+- Emacsの標準的な補完・キーマップ・テーマと共存させる。
+
+*** 実装技術
+| 技術 | 用途 |
+|------+------|
+| special-mode | メイン画面・詳細バッファの基礎 |
+| tabulated-list-mode | デバイスや接続先等の一覧 |
+| completing-read | 候補選択。Vertico等と共存 |
+| widget.el | 設定フォーム・入力検証 |
+| Hydra | リモコン型操作 |
+| magit-section | 必要に応じて折り畳み可能な詳細表示（任意） |
+| dbus.el | 外部サービスとの通信 |
+| make-process | 非同期CLI操作 |
+
+* 機能仕様
+** 機能と操作方式
+| 機能 | Hydra | 詳細バッファ | 主なバックエンド候補 |
+|------+-------+--------------+----------------------|
+| 音量・ミュート | 主 | 対応 | wpctl / pactl |
+| 音声デバイス・プロファイル | 選択 | 主 | WirePlumber / PipeWire / pactl |
+| アプリ単位の音声 | 任意 | 主 | PipeWire / pactl |
+| 輝度 | 主 | 対応 | brightnessctl |
+| メディア再生 | 主 | 任意 | MPRIS / playerctl |
+| GTK・Qt外観 | 任意 | 主 | GSettings / qt5ct / qt6ct |
+| フォント・アイコン・カーソル | 任意 | 主 | Fontconfig / XDG / toolkit設定 |
+| Bluetooth | 選択 | 主 | BlueZ |
+| ネットワーク | 選択 | 主 | NetworkManager / iwd / networkd |
+| ストレージ | 任意 | 主 | UDisks2 |
+| 電源 | 主 | 対応 | systemd-logind / UPower |
+| デフォルトアプリ | 不要 | 主 | XDG MIME |
+| 印刷 | 不要 | 主 | CUPS |
+| ディスプレイ | 任意 | 対応範囲のみ | 利用可能な標準プロトコル・CLI |
+
+「主」は主要な操作方式、「任意」は必要性に応じて追加する項目を意味する。すべてを初期版で提供する必要はない。
+
+** Audio
+- デフォルト出力・入力の取得、選択。
+- 音量の絶対指定・相対増減、ミュート。
+- デバイス、プロファイル、アプリケーションストリームの一覧と対応する操作。
+- デバイスIDは再接続等で変化し得るため、操作直前に有効性を確認する。
+- デフォルトデバイス変更と既存ストリームの移動は別操作として扱う。
+- 音量上限はパッケージの操作方針として設定可能にする（初期案100%）。
+
+WirePlumberを利用するバックエンドの例：
+#+BEGIN_SRC sh
+wpctl status
+wpctl get-volume @DEFAULT_AUDIO_SINK@
+wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+
+wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-
+wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle
+#+END_SRC
+
+CLIの可用性とバージョン差は実装時に検証する。複雑なデバイス列挙には構造化出力や既存APIを優先する。
+
+** Appearance：GTK・Qtの統合外観管理
+本プロジェクトの特徴的な機能の一つである。
+GTKとQtは異なる外観設定の仕組みを持つため、共通設定とツールキット固有設定を分離する。
+
+#+BEGIN_EXAMPLE
+ *Control Center — Appearance*
+
+ Common preferences
+   UI Font        HackGen
+   Font Size      11 pt
+   Color Scheme   Dark
+   Icon Theme     Papirus-Dark
+   Cursor Theme   Adwaita
+
+ Toolkit-specific
+   GTK Theme      Adwaita-dark
+   Qt5 Style      Fusion
+   Qt6 Style      Fusion
+   Text Scaling   GTK 1.3 / Qt: backend-specific
+
+ [Preview changes] [Apply] [Refresh]
+#+END_EXAMPLE
+
+*** 対応する設定機構
+| 項目 | バックエンド候補・注意点 |
+|------+-------------------------|
+| GTKテーマ・フォント | GSettings、必要に応じてGTK設定ファイルへの反映 |
+| GTK外観の反映 | nwg-look等の既存機構（利用可能な環境のみ） |
+| Qt5 | qt5ct等のプラットフォームテーマ設定 |
+| Qt6 | qt6ct等のプラットフォームテーマ設定 |
+| Qtカラースキーム | qtct / Kvantum等。使用中の機構に依存 |
+| フォント一覧 | Fontconfig（fc-list等） |
+| アイコン・カーソル | XDGディレクトリ・各ツールキットの設定 |
+| XWayland | 必要に応じてXSettings / Xresourcesとの連携 |
+| 外部アプリへの色設定通知 | 既存Settings Portal等。Portal自体は本プロジェクトの対象外 |
+
+GDKはGTKの低レイヤー基盤であるため、独立したテーマ管理対象としては扱わない。
+
+*** 一括適用の仕様
+- 外部バックエンドから現在値と候補を取得する。
+- 共通設定をバックエンドごとのネイティブな形式に変換する。
+- 変更前後の差分を表示し、適用対象を選択できるようにする。
+- 対応するバックエンドだけへ変更を送信し、再取得して結果を確認する。
+- 各バックエンドの適用結果（成功、失敗、未対応、再起動必要）を個別に返す。
+- 独立した設定機構間の原子性は保証しない。必要に応じて変更前の値を用いた復元操作を提供する。
+- GTKとQtで異なるテーマ名・スケーリングの意味を無理に同一視しない。
+
+*** 制約
+- GTK4/libadwaita、独自テーマを使用するアプリ、サンドボックス環境等ではテーマが反映されない場合がある。
+- Qt5ct/Qt6ctの利用には適切なプラットフォームテーマの構成が必要。セッション環境やアプリ起動条件によっては設定が反映されない。
+- 外部設定ファイルを操作する場合は既存形式を維持し、未知の項目を破壊しない。既存の設定ツールやライブラリを優先する。
+- Emacs自身のテーマ・フォントは一括適用の対象外とする。
+
+** その他のモジュール
+- Brightness：バックライト等の一覧、現在値取得、絶対・相対変更。
+- Media：MPRIS対応プレーヤーの選択、再生・一時停止・曲移動。
+- Bluetooth：検出、ペアリング、接続、切断、デバイス情報。
+- Network：インターフェース一覧、接続状態、Wi-Fiの選択と接続。認証情報は既存の安全な機構に委譲する。
+- Storage：デバイス一覧、既存サービスによるマウント・アンマウント、Diredで開く。
+- Power：状態表示、サスペンド等の要求。破壊的操作は確認する。
+- Applications：XDG MIMEの既定アプリ設定。対話的なPortal AppChooserとは区別する。
+- Printers：CUPSのプリンター、印刷ジョブの確認・操作。
+- Display：WM非依存の方法で取得・変更可能な項目に限定する。特定コンポジタへの依存は本体に導入しない。
+
+* API設計
+** 領域固有の公開API
+以下は命名・インターフェースの構想であり、確定済みAPIではない。
+
+#+BEGIN_SRC emacs-lisp
+(control-center-audio-get-volume)
+(control-center-audio-set-volume 50)
+(control-center-audio-change-volume 5)
+(control-center-audio-toggle-mute)
+(control-center-audio-list-output-devices)
+(control-center-audio-set-default-output device-id)
+
+(control-center-brightness-change 5)
+(control-center-bluetooth-list-devices)
+(control-center-bluetooth-connect device-id)
+
+(control-center-appearance-get 'gtk 'font)
+(control-center-appearance-apply
+ :font "HackGen" :font-size 11
+ :color-scheme 'dark :icon-theme "Papirus-Dark"
+ :gtk-theme "Adwaita-dark" :qt-style "Fusion")
+#+END_SRC
+
+単純な設定値は共通のget/setで扱えるが、ペアリング、ストリーム移動、音量の相対操作などは領域固有のAPIにする。
+すべての操作を一律のCRUDに押し込む設計は避ける。
+
+** バックエンドの契約
+各領域のバックエンドは利用可能性、対応機能、読み出し・操作・必要に応じたイベント購読を公開する。
+
+#+BEGIN_SRC emacs-lisp
+;; インターフェース設計例
+(cl-defstruct control-center-backend
+  name
+  domain
+  available-p
+  capabilities
+  operations
+  subscribe
+  unsubscribe)
+#+END_SRC
+
+実際の実装形式はcl-defstruct、cl-defgeneric、関数テーブル等から選ぶ。
+- バックエンドはモジュール単位で差し替え可能にする。
+- ユーザーによる明示指定を優先し、自動検出をフォールバックとする。
+- 複数のサービスが存在する場合も、同じリソースに重複して変更要求を送らない。
+- バックエンドの非対応機能を無理に共通化せず、capabilitiesで公開する。
+
+** パッケージの設定例
+#+BEGIN_SRC emacs-lisp
+;; 将来のユーザー設定例。変数・関数は仮称。
+(setq control-center-audio-backend 'wpctl
+      control-center-audio-volume-step 5
+      control-center-audio-max-volume 100
+      control-center-brightness-step 5)
+
+(global-set-key (kbd "C-c d") #'control-center-remote)
+(global-set-key (kbd "C-c s") #'control-center)
+#+END_SRC
+
+* 状態更新と非同期処理
+** 状態更新フロー
+#+BEGIN_EXAMPLE
+ User presses +
+   -> Hydra command
+   -> Application API: relative volume +5
+   -> Backend adapter: enqueue operation
+   -> External service changes actual state
+   -> Read actual state / receive change event
+   -> Update presentation cache
+   -> Refresh Hydra and detailed buffer
+#+END_EXAMPLE
+
+** 連続操作の要件
+- Emacsのメインループを長時間ブロックしない。
+- 同一リソースへの連続変更は順序を保証する。独立したリソースは必要に応じて並行処理する。
+- 相対操作は可能な限り外部バックエンドの相対変更APIを使用する。
+- 順序保証や上限処理を壊さない場合のみ、連続要求をまとめる最適化を検討する。
+- 更新イベントが利用できれば購読し、なければ表示中のみ頻度を制限した再取得を行う。
+- 古い非同期応答で新しい状態を上書きしないよう、世代番号等を用いる。
+- 操作失敗時は成功したかのようにUIを更新せず、実状態を再取得する。
+- UIを閉じた際には不要なタイマー・購読を解除する。
+
+** エラー処理と安全性
+外部コマンドは可能な限り引数リストで呼び出し、シェル文字列への無検証な連結を避ける。
+必要な権限がない場合は理由を表示し、GUI認証やsudoの自動実行は行わない。
+認証情報を独自に保存・ログ出力しない。電源断、デバイス取り外し、接続切断等は適切に確認する。
+タイムアウト、サービス停止、デバイス消失、設定の部分的な失敗を通常のエラーケースとして扱う。
+
+* 既存パッケージ・ツールの再利用方針
+** 基本方針
+既存パッケージを一括してフォークするのではなく、利用できる非対話APIを優先的に再利用する。
+既存パッケージのUIが適切であれば公開コマンド経由で利用することも可能だが、最終的な統一UIは本プロジェクト側の責務とする。
+API不足・保守状況・互換性の問題がある場合に限り、上流への改善提案、薄いアダプターの作成、必要最小限のフォークを検討する。
+
+| 候補 | 用途 |
+|------+------|
+| [[https://github.com/DamienCassou/desktop-environment][desktop-environment]] | デスクトップ操作の実装参考・CLI利用 |
+| [[https://git.zamazal.org/pdm/pipewire-0][pipewire]] | 音声制御の既存API・UI参考 |
+| [[https://elpa.gnu.org/packages/bluetooth.html][bluetooth]] | BlueZ連携 |
+| [[https://elpa.gnu.org/packages/enwc.html][enwc]] | ネットワーク連携 |
+| [[https://github.com/abo-abo/hydra][hydra]] | Quick Control |
+| [[https://github.com/nwg-piotr/nwg-look][nwg-look]] | GTK設定の反映方法の参考 |
+| qt5ct / qt6ct | Qt外観設定の既存機構 |
+| Fontconfig / wpctl / brightnessctl / playerctl | 外部CLI |
+
+これらは調査・採用候補であり、現段階では必須依存として確定しない。API、ライセンス、保守状況、実機互換性は採用前に検証する。
+
+* パッケージ構成案
+#+BEGIN_EXAMPLE
+emacs-control-center/
+  control-center.el
+  control-center-core.el
+  control-center-backend.el
+  ui/
+    cc-dashboard.el
+    cc-hydra.el
+    cc-widget.el
+  modules/
+    cc-audio.el
+    cc-brightness.el
+    cc-appearance.el
+    cc-media.el
+    cc-bluetooth.el
+    cc-network.el
+    cc-storage.el
+    cc-power.el
+    cc-applications.el
+    cc-printers.el
+    cc-display.el
+  backends/
+    cc-wpctl.el
+    cc-pactl.el
+    cc-brightnessctl.el
+    cc-gsettings.el
+    cc-qtct.el
+    cc-fontconfig.el
+    cc-mpris.el
+    cc-bluez.el
+    cc-networkmanager.el
+    cc-iwd.el
+    cc-networkd.el
+    cc-udisks.el
+    cc-logind.el
+    cc-xdg.el
+    cc-cups.el
+  tests/
+  README.org
+  LICENSE
+  Makefile
+#+END_EXAMPLE
+
+ディレクトリ構成は論理的な責務を示す案である。Emacsのパッケージ配布・load-path・autoload生成方法に合わせ、必要ならフラットなファイル配置に変更する。
+ファイル名や公開シンボルには十分に固有なprefixを用い、他パッケージとの衝突を避ける。
+
+* 開発ロードマップ
+** TODO Phase 0：設計と調査
+- [ ] 外部バックエンドの操作API・利用可能性・設定所有者を確認する。
+- [ ] 既存EmacsパッケージのAPI、ライセンス、依存関係を確認する。
+- [ ] 対応Emacsバージョン、配布形式、ライセンスを決定する。
+
+** TODO Phase 1：共通基盤とAudio
+- [ ] バックエンド登録・capabilities・エラー表現を設計する。
+- [ ] Audio領域APIとwpctl等のバックエンドを実装する。
+- [ ] Audio Hydraを実装する。
+- [ ] デフォルト出力・入力選択、詳細バッファを実装する。
+- [ ] 非同期処理・操作順序・状態更新を検証する。
+
+** TODO Phase 2：Brightnessと統合UI
+- [ ] brightnessctlバックエンドを実装する。
+- [ ] Brightness Hydraを実装する。
+- [ ] メインのDesktop Remote HydraとControl Centerダッシュボードを実装する。
+- [ ] モジュールの遅延読み込み、依存不足時の表示を検証する。
+
+** TODO Phase 3：Appearance
+- [ ] GSettingsとGTK設定の取得・反映を実装する。
+- [ ] Qt5/Qt6の設定機構との接続を実装する。
+- [ ] Fontconfig等による候補列挙を実装する。
+- [ ] 共通設定とツールキット固有設定を分離した詳細UIを実装する。
+- [ ] 差分表示、複数バックエンドへの適用、部分的失敗の表示を検証する。
+
+** TODO Phase 4：Bluetooth
+- [ ] BlueZとの連携を実装する。
+- [ ] デバイス選択UI、詳細バッファを実装する。
+- [ ] デバイスの接続・切断イベントと状態更新を検証する。
+
+** TODO Phase 5：追加モジュール・公開
+- [ ] MPRIS、Network、Storage、Power等を必要性に応じて追加する。
+- [ ] WMなしの通常のEmacsセッションでも起動できることを検証する。
+- [ ] README、ユーザー設定例、バックエンド対応表を整備する。
+- [ ] パッケージ配布と自動テストを整備する。
+
+* テスト計画・受け入れ基準
+** 自動テスト
+ERTを利用し、外部サービスを直接変更しないモックバックエンドを用意する。
+- [ ] APIの入力検証とcapabilitiesの判定。
+- [ ] CLI引数・D-Busデータ変換・外部設定の読み書き。
+- [ ] バックエンド未導入、停止、タイムアウト、非対応操作。
+- [ ] 連続操作の順序、古い応答の排除、外部状態変更の反映。
+- [ ] Appearance一括変更の成功・部分失敗・未対応項目の結果。
+- [ ] 一時ファイルによる設定形式の保持・変更前の値の復元。
+- [ ] UIを閉じたときのイベント購読・タイマーの解除。
+
+** 初期版の受け入れ基準
+- [ ] EWM/EXWMがインストールされていなくてもコアを読み込める。
+- [ ] Hydraがなくても詳細設定バッファと非対話APIを利用できる。
+- [ ] Audio Hydraで連続入力しても操作が失われず、実際の音量が表示に反映される。
+- [ ] 詳細設定バッファで音声の入出力デバイスを選択できる。
+- [ ] 輝度の上下操作が可能な機器で正しく動作する。
+- [ ] GTK・Qtの対応環境で外観・フォントを一括変更でき、反映状況を確認できる。
+- [ ] 未対応バックエンドがあっても他のモジュールが動作する。
+- [ ] 外部バックエンドが状態の正本であり、Emacs再起動時に実状態を読み直す。
+
+* 他プロジェクトとの境界
+| プロジェクト | 責務 |
+|--------------+------|
+| EWM | Waylandコンポジタ・WM・入力・IME連携 |
+| xdg-desktop-portal-ewm | 外部アプリから要求されるファイル選択・アプリ選択・画面共有等の対話 |
+| emacs-control-center | ユーザーから外部システムへの設定・操作の統合フロントエンド |
+
+本パッケージは他の2プロジェクトへの依存を持たない。外部のWM設定やPortal実装から、必要に応じて公開コマンドを利用することは妨げない。
+
+* 未決定事項・実装上の留意点
+- 最低対応Emacsバージョン、ライセンス、正式な名前空間、配布方法は未決定。
+- Hydraのヒント表示方式、詳細バッファの具体的な描画ライブラリ、同期/非同期APIの公開契約はプロトタイプで決定する。
+- 各外部バックエンドの対応バージョン、設定書き込み形式、イベント通知、権限要件を実装時に確認する。
+- Qt/GTK外観の完全な統一と、異なる環境間の全機能同等性は保証しない。
+- 本文中のAPI・UI・ファイル名は設計例であり、実装済みではない。CLI例も対象環境での動作確認が必要である。
+
+* プロジェクトの定義
+emacs-control-centerは、Linuxデスクトップの外部システムサービスに対し、Emacs Lisp API、Hydraによるリモコン型操作、専用バッファによる詳細設定を提供する、WM非依存の統合フロントエンドである。
+
+システムの管理そのものではなく、システムを操作するインターフェースをEmacsに統一することを目的とする。
