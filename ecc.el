@@ -41,17 +41,17 @@
 (require 'ecc-bluez)
 (require 'ecc-storage)
 (require 'ecc-udisks)
+(require 'ecc-audio-ui)
+(require 'ecc-brightness-ui)
+(require 'ecc-appearance-ui)
+(require 'ecc-bluetooth-ui)
+(require 'ecc-storage-ui)
 
 (declare-function ecc-remote-hydra/body "ecc-hydra")
 (declare-function ecc-audio-hydra/body "ecc-hydra")
 (declare-function ecc-brightness-hydra/body "ecc-hydra")
 (declare-function ecc-bluetooth-hydra/body "ecc-hydra")
 
-(autoload 'ecc-audio "ecc-audio-ui" "Show the audio devices buffer." t)
-(autoload 'ecc-brightness "ecc-brightness-ui" "Show the brightness buffer." t)
-(autoload 'ecc-appearance "ecc-appearance-ui" "Show the appearance buffer." t)
-(autoload 'ecc-bluetooth "ecc-bluetooth-ui" "Show the Bluetooth buffer." t)
-(autoload 'ecc-storage "ecc-storage-ui" "Show the removable storage buffer." t)
 
 (ecc-define-module
  :name "Appearance" :key "a" :domain 'appearance
