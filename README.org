@@ -36,14 +36,13 @@ eccはバックエンドのサービスを起動しません。止まってい�
 - 各モジュールのバックエンド（上の表）
 
 * インストール
-#+begin_src sh
-git clone https://github.com/frenzieddoll/emacs-control-center.git ~/projects/lisp/emacs-control-center
-#+end_src
+** leaf（package-vcでGitHubから）
+Emacs 30以降の =package-vc= を使います（leafの =:vc= キーワード）。
 
-** leaf
 #+begin_src emacs-lisp
 (leaf ecc
-  :load-path "~/projects/lisp/emacs-control-center"
+  :vc (:url "https://github.com/frenzieddoll/emacs-control-center"
+       :main-file "ecc.el")
   :require t
   :bind (("C-c d" . ecc-remote)   ; Desktop Remote（Hydra）
          ("C-c s" . ecc))         ; Control Center ダッシュボード
@@ -51,15 +50,36 @@ git clone https://github.com/frenzieddoll/emacs-control-center.git ~/projects/li
            (ecc-audio-max-volume . 100)))
 #+end_src
 
-** use-package
+- パッケージ名は =ecc= です。リポジトリ名と異なるため =:main-file "ecc.el"= を指定します。
+- 特定のバージョンに固定する場合は =:rev "v0.1.0"= を加えます。
+- 更新は =M-x package-vc-upgrade RET ecc= です。
+- =:require t= は省略できます（各コマンドは自動読み込みされます）。
+- Hydraを使う場合は別途 =hydra= をインストールしてください（後から入れても再インストールは不要です）。
+
+** use-package（package-vcでGitHubから）
 #+begin_src emacs-lisp
 (use-package ecc
-  :load-path "~/projects/lisp/emacs-control-center"
+  :vc (:url "https://github.com/frenzieddoll/emacs-control-center"
+       :main-file "ecc.el")
   :bind (("C-c d" . ecc-remote)
          ("C-c s" . ecc)))
 #+end_src
 
-** 素のEmacs
+** git clone して load-path に追加
+#+begin_src sh
+git clone https://github.com/frenzieddoll/emacs-control-center.git ~/projects/lisp/emacs-control-center
+#+end_src
+
+#+begin_src emacs-lisp
+(leaf ecc
+  :load-path "~/projects/lisp/emacs-control-center"
+  :require t
+  :bind (("C-c d" . ecc-remote)
+         ("C-c s" . ecc)))
+#+end_src
+
+素のEmacsでは次のとおりです。
+
 #+begin_src emacs-lisp
 (add-to-list 'load-path "~/projects/lisp/emacs-control-center")
 (require 'ecc)
