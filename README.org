@@ -37,7 +37,7 @@ eccはバックエンドのサービスを起動しません。止まってい�
 
 * インストール
 ** leaf（package-vcでGitHubから）
-Emacs 30以降の =package-vc= を使います（leafの =:vc= キーワード）。
+Emacs 29以降の =package-vc= を使います（leafの =:vc= キーワード。use-packageの =:vc= はEmacs 30以降）。
 
 #+begin_src emacs-lisp
 (leaf ecc
@@ -51,7 +51,6 @@ Emacs 30以降の =package-vc= を使います（leafの =:vc= キーワード�
 #+end_src
 
 - パッケージ名は =ecc= です。リポジトリ名と異なるため =:main-file "ecc.el"= を指定します。
-- 特定のバージョンに固定する場合は =:rev "v0.1.0"= を加えます。
 - 更新は =M-x package-vc-upgrade RET ecc= です。
 - =:require t= は省略できます（各コマンドは自動読み込みされます）。
 - Hydraを使う場合は別途 =hydra= をインストールしてください（後から入れても再インストールは不要です）。
