@@ -26,7 +26,10 @@ NAME is a symbol.  DOMAIN is a symbol.  AVAILABLE-P is a function
 of no arguments.  CAPABILITIES is a list of symbols.  OPERATIONS
 is a plist mapping operation symbols to functions.  SUBSCRIBE is a
 function of one argument (an event callback) that returns a handle;
-UNSUBSCRIBE takes that handle."
+UNSUBSCRIBE takes that handle.
+OPERATIONS may contain `:unavailable-reason', a function of no
+arguments returning a string that tells the user why the backend
+cannot be used (for example, that its service is stopped)."
   name domain available-p capabilities operations subscribe unsubscribe)
 
 (defvar ecc--backends nil
@@ -76,6 +79,14 @@ UNSUBSCRIBE takes that handle."
             (when b (setf (alist-get domain ecc--selected-backends) b))
             b)))))
 
+(defun ecc--backend-why (backend)
+  "Return \"NAME (REASON)\" or \"NAME\" for the unusable BACKEND."
+  (let* ((fn (plist-get (ecc-backend-operations backend) :unavailable-reason))
+         (why (and fn (ignore-errors (funcall fn)))))
+    (if why
+        (format "%s: %s" (ecc-backend-name backend) why)
+      (symbol-name (ecc-backend-name backend)))))
+
 (defun ecc-backend-unavailable-reason (domain)
   "Return a string explaining why DOMAIN has no usable backend, or nil."
   (let ((preferred (ecc--preferred-backend-name domain))
@@ -86,11 +97,15 @@ UNSUBSCRIBE takes that handle."
      ((null (ecc-backends domain))
       (format "no backend is registered for %s" domain))
      ((null backend)
-      (format "none of the %s backends is available (%s)" domain
-              (mapconcat (lambda (b) (symbol-name (ecc-backend-name b)))
-                         (ecc-backends domain) ", ")))
+      (let ((backends (ecc-backends domain)))
+        (if (cdr backends)
+            (format "none of the %s backends is available (%s)" domain
+                    (mapconcat #'ecc--backend-why backends ", "))
+          (format "%s is not available (%s)" domain
+                  (ecc--backend-why (car backends))))))
      ((not (ecc-backend-usable-p backend))
-      (format "backend `%s' is not available" (ecc-backend-name backend))))))
+      (format "backend `%s' is not available (%s)" (ecc-backend-name backend)
+              (ecc--backend-why backend))))))
 
 (defun ecc-supports-p (domain capability)
   "Return non-nil if the backend of DOMAIN has CAPABILITY."

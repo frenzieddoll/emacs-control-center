@@ -22,10 +22,13 @@ EWM・EXWM・Sway・GNOME・通常のEmacsなど、どの環境でも、対応�
 | Brightness | =l= | バックライトの輝度 | brightnessctl / logind | brightnessctl、または systemd-logind |
 | Appearance | =a= | GTK・Qtのフォント、配色、アイコン、カーソル、テーマを一括設定 | gsettings / GTK3・GTK4 settings.ini / qt5ct / qt6ct | 使う機構のみ |
 | Bluetooth | =b= | アダプタの電源・スキャン、ペアリング、接続・切断 | BlueZ（D-Bus） | bluetoothd、D-Bus対応のEmacs |
+| Storage | =m= | 取り外せる媒体のマウント・アンマウント、LUKSの解除、安全な取り外し、Diredで開く | UDisks2（D-Bus） | udisks2（起動していること） |
 
 利用できないモジュールはダッシュボードに理由が表示され、他のモジュールは通常どおり動作します。
 
-今後の予定：Storage（UDisks2）、Power（UPower / logind）。Network（iwd）は保留中です。
+eccはバックエンドのサービスを起動しません。止まっている場合は、その旨を表示します（例：udisks2.service is not running）。
+
+今後の予定：Power（UPower / logind）。Network（iwd）は保留中です。
 
 * 必要環境
 - Emacs 29.1 以上
@@ -71,10 +74,11 @@ git clone https://github.com/frenzieddoll/emacs-control-center.git ~/projects/li
 | =M-x ecc= | Control Center ダッシュボード |
 | =M-x ecc-remote= | Desktop Remote（Hydra） |
 | =M-x ecc-audio-remote= / =ecc-brightness-remote= / =ecc-bluetooth-remote= | 各モジュールのHydra |
-| =M-x ecc-audio= / =ecc-brightness= / =ecc-appearance= / =ecc-bluetooth= | 各モジュールの詳細バッファ |
+| =M-x ecc-audio= / =ecc-brightness= / =ecc-appearance= / =ecc-bluetooth= / =ecc-storage= | 各モジュールの詳細バッファ |
 | =ecc-audio-increase= / =ecc-audio-decrease= / =ecc-audio-toggle-mute= | 音量操作（メディアキー等に割り当て可能） |
 | =ecc-brightness-increase= / =ecc-brightness-decrease= | 輝度操作 |
 | =ecc-bluetooth-toggle-power= / =ecc-bluetooth-connect-device= | Bluetooth操作 |
+| =ecc-storage-mount-volume= / =ecc-storage-unmount-volume= / =ecc-storage-remove= | Storage操作 |
 
 ** Desktop Remote（Hydra）
 #+begin_example
@@ -136,6 +140,19 @@ Hydraを開いている間は、外部での変更（他のアプリでの音量
 
 PINやパスキーが必要な機器では、ペアリング中だけEmacsをBlueZのエージェントとして登録し、ミニバッファで入力・確認します。
 
+*** Storage（ =M-x ecc-storage= ）
+| キー | 動作 |
+|------+------|
+| =RET= / =o= | Diredで開く（未マウントならマウントしてから） |
+| =m= / =u= | マウント / アンマウント |
+| =e= | 安全な取り外し（ドライブの全ボリュームをアンマウントして電源断、確認あり） |
+| =g= | 再読み込み |
+
+- 取り外せる媒体だけを表示します。内蔵ディスクとシステム領域は表示しません。
+- ファイルシステムを認識できないパーティションは「No filesystem」と表示され、マウントできません。
+- LUKSで暗号化された媒体は、マウント時にパスフレーズを尋ねます（保存しません）。アンマウント後は自動でロックします。
+- 管理者の承認が必要な操作は、待たずに「権限なし」として失敗します（polkitの認証エージェントは使いません）。
+
 * 主な設定
 | 変数 | 既定値 | 内容 |
 |------+--------+------|
@@ -149,6 +166,7 @@ PINやパスキーが必要な機器では、ペアリング中だけEmacsをBlu
 | =ecc-bluetooth-adapter= | nil | 使うアダプタのアドレス（nilは最初のもの） |
 | =ecc-bluetooth-discovery-timeout= | 30 | スキャンの自動停止（秒、nilで停止しない） |
 | =ecc-bluetooth-trust-on-pair= | t | ペアリング後に信頼済みにする |
+| =ecc-storage-lock-after-unmount= | t | 暗号化ボリュームをアンマウント後にロックする |
 | =ecc-DOMAIN-backend= | nil | バックエンドの明示指定（例： =ecc-audio-backend= ）。nilは自動検出 |
 | =ecc-poll-interval= | 2 | イベントのないバックエンドを表示中に再取得する間隔（秒） |
 

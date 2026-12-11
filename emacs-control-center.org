@@ -212,7 +212,7 @@ Hydraを開いている間だけ対象領域のイベントを購読（ =ecc-wat
 | フォント・アイコン・カーソル | 任意 | 主 | Fontconfig / XDG / toolkit設定 |
 | Bluetooth | 選択 | 主 | BlueZ（D-Bus、実装済み） |
 | ネットワーク | 選択 | 主 | iwd（保留）/ NetworkManager / networkd（表示のみ） |
-| ストレージ | 任意 | 主 | UDisks2 |
+| ストレージ | 任意 | 主 | UDisks2（D-Bus、実装済み） |
 | 電源 | 主 | 対応 | systemd-logind / UPower |
 | デフォルトアプリ | 不要 | 主 | XDG MIME |
 | 印刷 | 不要 | 主 | CUPS |
@@ -381,7 +381,8 @@ cl-defstructと操作のplist（関数テーブル）で実装した。
 - バックエンドの非対応機能を無理に共通化せず、capabilitiesで公開する。
 - 選択は =ecc-DOMAIN-backend= （ユーザー指定）、なければ登録順で最初に利用可能なもの。
 - Appearanceのように複数の外部機構へ同時に適用する領域は =ecc-multi-target-domains= に登録し、利用可能な全バックエンドを使う。
-- 利用可否の判定でD-Busのサービスを起動しない（ =dbus-ping= ではなく名前の所有者の有無で判定する）。
+- 利用可否の判定でD-Busのサービスを起動しない（ =dbus-ping= ではなく名前の所有者の有無で判定する）。停止中のサービスは起動せず、停止中と表示する。
+- 操作に =:unavailable-reason= を持つバックエンドは、利用できない理由（例：サービス停止中）を返す。
 
 ** パッケージの設定例
 #+BEGIN_SRC emacs-lisp
@@ -474,9 +475,9 @@ emacs-control-center/
   ;; UI
   ecc-dashboard.el       M-x ecc
   ecc-hydra.el           Hydra（hydra導入時のみ）
-  ecc-audio-ui.el  ecc-brightness-ui.el  ecc-appearance-ui.el  ecc-bluetooth-ui.el
+  ecc-audio-ui.el  ecc-brightness-ui.el  ecc-appearance-ui.el  ecc-bluetooth-ui.el  ecc-storage-ui.el
   ;; 領域
-  ecc-audio.el  ecc-brightness.el  ecc-appearance.el  ecc-bluetooth.el
+  ecc-audio.el  ecc-brightness.el  ecc-appearance.el  ecc-bluetooth.el  ecc-storage.el
   ;; バックエンド
   ecc-pactl.el           Audio
   ecc-brightnessctl.el   Brightness
@@ -485,11 +486,12 @@ emacs-control-center/
   ecc-gtk.el             Appearance（GTK3/GTK4 settings.ini）
   ecc-qtct.el            Appearance（qt5ct/qt6ct）
   ecc-bluez.el           Bluetooth
+  ecc-udisks.el          Storage
   test/ecc-test.el       ERT
   README.org  LICENSE  Makefile
 #+END_EXAMPLE
 
-今後の追加予定：ecc-storage.el / ecc-udisks.el、ecc-power.el（logind / UPower）。Network（ecc-network.el / ecc-iwd.el）は保留。
+今後の追加予定：ecc-power.el（logind / UPower）。Network（ecc-network.el / ecc-iwd.el）は保留。
 
 * 開発ロードマップ
 ** DONE Phase 0：設計と調査
@@ -523,10 +525,14 @@ emacs-control-center/
 - [X] デバイスの接続・切断イベントと状態更新を検証する。
 - [ ] PIN・パスキー入力が必要な機器でのペアリングを実機で確認する。
 
-** TODO Phase 5：Storage
-- [ ] UDisks2でブロックデバイス・ファイルシステムを一覧する。
-- [ ] マウント・アンマウント・取り外し（電源断）を実装し、取り外しは確認する。
-- [ ] マウント先をDiredで開けるようにする。
+** DONE Phase 5：Storage
+- [X] UDisks2でブロックデバイス・ファイルシステムを一覧する。（取り外せる媒体のみ。内蔵ディスクは表示しない）
+- [X] マウント・アンマウント・取り外し（電源断）を実装し、取り外しは確認する。
+- [X] マウント先をDiredで開けるようにする。
+- [X] LUKSの解除・ロック。パスフレーズは保存しない。
+- [X] 認識できないパーティションは「No filesystem」として表示する。
+- [X] udisks2が停止中なら起動せず、停止中と表示する（D-Busアクティベーションを使わない）。
+- [X] 管理者認証が必要な操作は auth.no_user_interaction で即座に失敗させる。
 
 ** TODO Phase 6：Power
 - [ ] UPowerで電池・電源の状態を表示する。
@@ -567,7 +573,7 @@ ERTを利用し、外部サービスを直接変更しないモックバック�
 - [X] 一時ファイルによる設定形式の保持・変更前の値の復元。
 - [X] UIを閉じたときのイベント購読・タイマーの解除。
 
-=make test= で実行する（62件）。外部サービスには触れない（偽のgsettings、一時ディレクトリ、モックバックエンドを使用）。
+=make test= で実行する（70件）。外部サービスには触れない（偽のgsettings、一時ディレクトリ、モックバックエンドを使用）。
 
 ** 初期版の受け入れ基準
 - [X] EWM/EXWMがインストールされていなくてもコアを読み込める。

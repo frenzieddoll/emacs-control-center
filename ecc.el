@@ -38,6 +38,8 @@
 (require 'ecc-qtct)
 (require 'ecc-bluetooth)
 (require 'ecc-bluez)
+(require 'ecc-storage)
+(require 'ecc-udisks)
 
 (declare-function ecc-remote-hydra/body "ecc-hydra")
 (declare-function ecc-audio-hydra/body "ecc-hydra")
@@ -48,6 +50,7 @@
 (autoload 'ecc-brightness "ecc-brightness-ui" "Show the brightness buffer." t)
 (autoload 'ecc-appearance "ecc-appearance-ui" "Show the appearance buffer." t)
 (autoload 'ecc-bluetooth "ecc-bluetooth-ui" "Show the Bluetooth buffer." t)
+(autoload 'ecc-storage "ecc-storage-ui" "Show the removable storage buffer." t)
 
 (ecc-define-module
  :name "Appearance" :key "a" :domain 'appearance
@@ -76,6 +79,13 @@
  :command #'ecc-bluetooth
  :status #'ecc-bluetooth-status
  :watch #'ecc-bluetooth-watch :unwatch #'ecc-bluetooth-unwatch)
+
+(ecc-define-module
+ :name "Storage" :key "m" :domain 'storage
+ :description "Removable media"
+ :command #'ecc-storage
+ :status #'ecc-storage-status
+ :watch #'ecc-storage-watch :unwatch #'ecc-storage-unwatch)
 
 (defun ecc--require-hydra ()
   "Load the Hydra front end or signal a user error."

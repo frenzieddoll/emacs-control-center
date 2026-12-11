@@ -941,6 +941,230 @@ esac
                   '(dbus-error "org.freedesktop.DBus.Error.NoReply" "no reply")))
                 'timeout))))
 
+;;;; Storage
+
+(require 'ecc-storage)
+(require 'ecc-udisks)
+
+(defvar ecc-test--vols nil
+  "Mock storage: alist of id -> plist (:drive :encrypted :clear :mounted).")
+
+(defun ecc-test--vol-set (id prop value)
+  (let ((cell (assoc id ecc-test--vols)))
+    (setcdr cell (plist-put (cdr cell) prop value))))
+
+(defun ecc-test--vols-snapshot ()
+  (mapcar (lambda (e)
+            (let* ((p (cdr e))
+                   (enc (plist-get p :encrypted))
+                   (fs (if enc (plist-get p :clear) (car e))))
+              (ecc-storage-volume-create
+               :id (car e) :device (concat "/dev/" (substring (car e) 1))
+               :fs-label (plist-get p :label) :fstype "ext4" :size 1000
+               :encrypted enc :filesystem fs
+               :mount-points (and (plist-get p :mounted) (list (concat "/run/media/" (car e))))
+               :drive (plist-get p :drive) :drive-name "USB Stick"
+               :can-power-off t :ejectable nil)))
+          ecc-test--vols))
+
+(defun ecc-test--storage-backend ()
+  (cl-flet ((op (name fn)
+              (lambda (&rest args)
+                (let ((cb (car (last args))) (args (butlast args)))
+                  (push (cons name args) ecc-test--log)
+                  (if (memq name ecc-test--fail)
+                      (ecc-test--later cb (ecc-fail 'error "Not authorized"))
+                    (ecc-test--later cb (ecc-ok (apply fn args))))))))
+    (ecc-backend-create
+     :name 'mock :domain 'storage :available-p (lambda () t)
+     :operations
+     (list :list (lambda (cb) (ecc-test--later cb (ecc-ok (ecc-test--vols-snapshot))))
+           :mount (op 'mount (lambda (fs)
+                               (let ((id (car (cl-find-if (lambda (e) (equal (plist-get (cdr e) :clear) fs))
+                                                          ecc-test--vols))))
+                                 (ecc-test--vol-set (or id fs) :mounted t)
+                                 (concat "/run/media/" (or id fs)))))
+           :unmount (op 'unmount (lambda (fs)
+                                   (let ((id (car (cl-find-if (lambda (e) (equal (plist-get (cdr e) :clear) fs))
+                                                              ecc-test--vols))))
+                                     (ecc-test--vol-set (or id fs) :mounted nil))))
+           :unlock (op 'unlock (lambda (id _pass)
+                                 (ecc-test--vol-set id :clear (concat id "-clear"))
+                                 (concat id "-clear")))
+           :lock (op 'lock (lambda (id) (ecc-test--vol-set id :clear nil)))
+           :power-off (op 'power-off #'ignore)
+           :eject (op 'eject #'ignore)))))
+
+(defmacro ecc-test-with-storage (&rest body)
+  "Run BODY with a mock storage backend."
+  (declare (indent 0))
+  `(let ((ecc--backends nil)
+         (ecc--selected-backends nil)
+         (ecc--queues (make-hash-table :test #'equal))
+         (ecc--generations (make-hash-table :test #'equal))
+         (ecc--state (make-hash-table :test #'equal))
+         (ecc-state-changed-functions nil)
+         (ecc-storage-backend nil)
+         (ecc-storage-lock-after-unmount t)
+         (ecc-storage-read-passphrase-function (lambda (_) "secret"))
+         (ecc-test--log nil)
+         (ecc-test--fail nil)
+         (ecc-test--vols (list (list "/sdc1" :drive "/usb" :label "STICK")
+                               (list "/sdc2" :drive "/usb" :mounted t)
+                               (list "/sdd1" :drive "/usb2" :encrypted t))))
+     (ecc-register-backend (ecc-test--storage-backend))
+     ,@body))
+
+(defun ecc-test--log-ops () (mapcar #'car (reverse ecc-test--log)))
+
+(ert-deftest ecc-test-storage-mount-plain ()
+  (ecc-test-with-storage
+    (should (equal (ecc-await (lambda (cb) (ecc-storage-mount "/sdc1" cb)))
+                   "/run/media//sdc1"))
+    (should (equal ecc-test--log '((mount "/sdc1"))))
+    (should (ecc-storage-volume-mounted-p (ecc-storage-find "/sdc1")))
+    (should (equal (ecc-storage-status) "3 volumes, 2 mounted"))
+    ;; Already mounted: no backend call, the mount point is returned.
+    (setq ecc-test--log nil)
+    (ecc-await (lambda (cb) (ecc-storage-mount "/sdc1" cb)))
+    (should-not ecc-test--log)))
+
+(ert-deftest ecc-test-storage-encrypted-unlock-mount-unmount-lock ()
+  (ecc-test-with-storage
+    (ecc-await (lambda (cb) (ecc-storage-mount "/sdd1" cb)))
+    (should (equal (reverse ecc-test--log)
+                   '((unlock "/sdd1" "secret") (mount "/sdd1-clear"))))
+    (should (equal (ecc-storage-volume-state (ecc-storage-find "/sdd1")) "Mounted"))
+    (setq ecc-test--log nil)
+    (ecc-await (lambda (cb) (ecc-storage-unmount "/sdd1" cb)))
+    (should (equal (reverse ecc-test--log)
+                   '((unmount "/sdd1-clear") (lock "/sdd1"))))
+    (should (ecc-storage-volume-locked-p (ecc-storage-find "/sdd1")))))
+
+(ert-deftest ecc-test-storage-no-filesystem-not-mounted ()
+  (ecc-test-with-storage
+    (push (list "/sdc3" :drive "/usb" :encrypted nil :raw t) ecc-test--vols)
+    (cl-letf* ((orig (symbol-function 'ecc-test--vols-snapshot))
+               ((symbol-function 'ecc-test--vols-snapshot)
+                (lambda ()
+                  (mapcar (lambda (v)
+                            (when (plist-get (cdr (assoc (ecc-storage-volume-id v)
+                                                         ecc-test--vols))
+                                             :raw)
+                              (setf (ecc-storage-volume-filesystem v) nil))
+                            v)
+                          (funcall orig)))))
+      (should-error (ecc-await (lambda (cb) (ecc-storage-mount "/sdc3" cb)))
+                    :type 'ecc-error)
+      (should-not ecc-test--log)
+      (should (string-match-p "no recognizable filesystem"
+                              (ecc-state-get 'storage 'error))))))
+
+(ert-deftest ecc-test-storage-passphrase-canceled ()
+  (ecc-test-with-storage
+    (let ((ecc-storage-read-passphrase-function #'ignore))
+      (should-error (ecc-await (lambda (cb) (ecc-storage-mount "/sdd1" cb)))
+                    :type 'ecc-error)
+      (should-not ecc-test--log)
+      (should (string-match-p "canceled" (ecc-state-get 'storage 'error))))))
+
+(ert-deftest ecc-test-storage-remove-drive-unmounts-siblings ()
+  (ecc-test-with-storage
+    (ecc-await (lambda (cb) (ecc-storage-mount "/sdc1" cb)))
+    (setq ecc-test--log nil)
+    (should (equal (ecc-result-target
+                    (let (res)
+                      (ecc-storage-remove-drive "/sdc1" (lambda (r) (setq res r)))
+                      (ecc-test--wait (lambda () res))
+                      res))
+                   "USB Stick"))
+    (should (equal (reverse ecc-test--log)
+                   '((unmount "/sdc1") (unmount "/sdc2") (power-off "/usb"))))))
+
+(ert-deftest ecc-test-storage-failure-stops-and-reports ()
+  (ecc-test-with-storage
+    (setq ecc-test--fail '(unmount))
+    (should-error (ecc-await (lambda (cb) (ecc-storage-remove-drive "/sdc2" cb)))
+                  :type 'ecc-error)
+    ;; The drive is not powered off while a volume stays mounted.
+    (should-not (memq 'power-off (ecc-test--log-ops)))
+    (should (string-match-p "Not authorized" (ecc-state-get 'storage 'error)))))
+
+(ert-deftest ecc-test-storage-unavailable-reason ()
+  (let ((ecc--backends nil) (ecc--selected-backends nil) (ecc-storage-backend nil))
+    (ecc-register-backend
+     (ecc-backend-create :name 'udisks2 :domain 'storage :available-p #'ignore
+                         :operations (list :unavailable-reason
+                                           (lambda () "udisks2.service is not running"))))
+    (should (equal (ecc-backend-unavailable-reason 'storage)
+                   "storage is not available (udisks2: udisks2.service is not running)"))
+    (should (string-match-p "not running" (ecc-storage-status)))))
+
+(ert-deftest ecc-test-udisks-decode ()
+  (cl-flet ((b (s) (append (encode-coding-string s 'utf-8) '(0))))
+    (let* ((objs
+            `(("/d/usb" (("org.freedesktop.UDisks2.Drive"
+                          (("Vendor" ("SanDisk")) ("Model" ("Ultra"))
+                           ("CanPowerOff" (t)) ("Ejectable" (nil))))))
+              ("/d/sata" (("org.freedesktop.UDisks2.Drive" (("Model" ("HDD"))))))
+              ("/b/sdc1" (("org.freedesktop.UDisks2.Block"
+                           (("PreferredDevice" (,(b "/dev/sdc1"))) ("IdUsage" ("filesystem"))
+                            ("IdType" ("vfat")) ("IdLabel" ("ＵＳＢ")) ("Size" (1000))
+                            ("Drive" ("/d/usb")) ("HintSystem" (nil)) ("HintIgnore" (nil))
+                            ("CryptoBackingDevice" ("/"))))
+                          ("org.freedesktop.UDisks2.Filesystem"
+                           (("MountPoints" ((,(b "/run/media/u/ＵＳＢ"))))))))
+              ("/b/sdb1" (("org.freedesktop.UDisks2.Block"
+                           (("PreferredDevice" (,(b "/dev/sdb1"))) ("IdUsage" ("filesystem"))
+                            ("Drive" ("/d/sata")) ("HintSystem" (t))))
+                          ("org.freedesktop.UDisks2.Filesystem" (("MountPoints" (nil))))))
+              ("/b/sdc2" (("org.freedesktop.UDisks2.Block"
+                           (("PreferredDevice" (,(b "/dev/sdc2"))) ("IdUsage" ("crypto"))
+                            ("IdType" ("crypto_LUKS")) ("Drive" ("/d/usb"))
+                            ("HintSystem" (nil)) ("CryptoBackingDevice" ("/"))))
+                          ("org.freedesktop.UDisks2.Encrypted"
+                           (("CleartextDevice" ("/b/dm0"))))))
+              ("/b/dm0" (("org.freedesktop.UDisks2.Block"
+                          (("PreferredDevice" (,(b "/dev/dm-0"))) ("IdUsage" ("filesystem"))
+                           ("IdType" ("ext4")) ("IdLabel" ("secret")) ("Drive" ("/"))
+                           ("CryptoBackingDevice" ("/b/sdc2"))))
+                         ("org.freedesktop.UDisks2.Filesystem" (("MountPoints" (nil))))))
+              ("/b/sdc3" (("org.freedesktop.UDisks2.Block"
+                           (("PreferredDevice" (,(b "/dev/sdc3"))) ("IdUsage" (""))
+                            ("IdType" ("")) ("Size" (5000)) ("Drive" ("/d/usb"))
+                            ("HintSystem" (nil)) ("CryptoBackingDevice" ("/"))))
+                          ("org.freedesktop.UDisks2.Partition" (("IsContainer" (nil))))))
+              ("/b/sdc4" (("org.freedesktop.UDisks2.Block"
+                           (("PreferredDevice" (,(b "/dev/sdc4"))) ("IdUsage" (""))
+                            ("Size" (1024)) ("Drive" ("/d/usb"))))
+                          ("org.freedesktop.UDisks2.Partition" (("IsContainer" (t))))))
+              ("/b/sdc" (("org.freedesktop.UDisks2.Block"
+                          (("PreferredDevice" (,(b "/dev/sdc"))) ("IdUsage" (""))
+                           ("Size" (60000)) ("Drive" ("/d/usb"))))
+                         ("org.freedesktop.UDisks2.PartitionTable" (("Type" ("gpt"))))))
+              ("/b/loop0" (("org.freedesktop.UDisks2.Block"
+                            (("IdUsage" ("filesystem")) ("Drive" ("/"))))))))
+           (vols (ecc-udisks-decode-objects objs))
+           (usb (car vols))
+           (luks (cadr vols))
+           (raw (nth 2 vols)))
+      ;; Internal (system) disks, cleartext children, drive-less loops,
+      ;; whole disks with a partition table and extended partitions are
+      ;; left out; a partition without a filesystem is listed.
+      (should (equal (mapcar #'ecc-storage-volume-device vols)
+                     '("/dev/sdc1" "/dev/sdc2" "/dev/sdc3")))
+      (should (ecc-storage-volume-unusable-p raw))
+      (should (equal (ecc-storage-volume-state raw) "No filesystem"))
+      (should-not (ecc-storage-volume-unusable-p luks))
+      (should (equal (ecc-storage-volume-mount-points usb) '("/run/media/u/ＵＳＢ")))
+      (should (equal (ecc-storage-volume-fs-label usb) "ＵＳＢ"))
+      (should (equal (ecc-storage-volume-drive-name usb) "SanDisk Ultra"))
+      (should (ecc-storage-volume-can-power-off usb))
+      (should (ecc-storage-volume-encrypted luks))
+      (should (equal (ecc-storage-volume-filesystem luks) "/b/dm0"))
+      (should (equal (ecc-storage-volume-fs-label luks) "secret"))
+      (should (equal (ecc-storage-volume-state luks) "Not mounted")))))
+
 ;;;; Hydra
 
 (ert-deftest ecc-test-hydra-hint-survives-format ()
