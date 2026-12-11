@@ -3,6 +3,7 @@
 ;; Copyright (C) 2026
 
 ;; Version: 0.1.0
+;; URL: https://github.com/frenzieddoll/emacs-control-center
 ;; Package-Requires: ((emacs "29.1"))
 ;; Keywords: hardware, convenience
 

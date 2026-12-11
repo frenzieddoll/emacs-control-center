@@ -203,14 +203,14 @@ BODY receives a function to call with the operation result."
 
 ;;;; Commands
 
-;;;###autoload
+;;;###autoload (autoload 'ecc-brightness-increase "ecc" nil t)
 (defun ecc-brightness-increase (&optional step)
   "Raise brightness by STEP (default `ecc-brightness-step')."
   (interactive "P")
   (ecc-brightness-change (if step (prefix-numeric-value step) ecc-brightness-step)
                          nil #'ecc-brightness--feedback))
 
-;;;###autoload
+;;;###autoload (autoload 'ecc-brightness-decrease "ecc" nil t)
 (defun ecc-brightness-decrease (&optional step)
   "Lower brightness by STEP (default `ecc-brightness-step')."
   (interactive "P")
@@ -218,7 +218,7 @@ BODY receives a function to call with the operation result."
                               ecc-brightness-step))
                          nil #'ecc-brightness--feedback))
 
-;;;###autoload
+;;;###autoload (autoload 'ecc-brightness-set-percent "ecc" nil t)
 (defun ecc-brightness-set-percent (percent)
   "Set brightness of the default device to PERCENT."
   (interactive (list (read-number "Brightness (%): ")))

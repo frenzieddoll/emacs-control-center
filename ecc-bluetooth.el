@@ -471,13 +471,13 @@ Stop at the first failure.  Call FINISH with the last result."
 
 ;;;; Commands
 
-;;;###autoload
+;;;###autoload (autoload 'ecc-bluetooth-toggle-power "ecc" nil t)
 (defun ecc-bluetooth-toggle-power ()
   "Toggle the power of the Bluetooth adapter."
   (interactive)
   (ecc-bluetooth-set-powered 'toggle nil #'ecc-bluetooth--feedback))
 
-;;;###autoload
+;;;###autoload (autoload 'ecc-bluetooth-toggle-scan "ecc" nil t)
 (defun ecc-bluetooth-toggle-scan ()
   "Start or stop scanning for Bluetooth devices."
   (interactive)
@@ -502,7 +502,7 @@ Stop at the first failure.  Call FINISH with the last result."
            (choice (completing-read prompt table nil t)))
       (ecc-bluetooth-device-id (cdr (assoc choice table))))))
 
-;;;###autoload
+;;;###autoload (autoload 'ecc-bluetooth-connect-device "ecc" nil t)
 (defun ecc-bluetooth-connect-device (device)
   "Connect DEVICE, read with completion among devices not connected."
   (interactive (list (ecc-bluetooth--read-device
@@ -511,7 +511,7 @@ Stop at the first failure.  Call FINISH with the last result."
   (message "Bluetooth: connecting...")
   (ecc-bluetooth-connect device #'ecc-bluetooth--feedback))
 
-;;;###autoload
+;;;###autoload (autoload 'ecc-bluetooth-disconnect-device "ecc" nil t)
 (defun ecc-bluetooth-disconnect-device (device)
   "Disconnect DEVICE, read with completion among connected devices."
   (interactive (list (ecc-bluetooth--read-device

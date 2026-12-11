@@ -140,7 +140,7 @@
   (interactive)
   (ecc-audio-refresh #'ecc-audio-ui--report))
 
-;;;###autoload
+;;;###autoload (autoload 'ecc-audio "ecc" nil t)
 (defun ecc-audio ()
   "Show the audio devices buffer."
   (interactive)

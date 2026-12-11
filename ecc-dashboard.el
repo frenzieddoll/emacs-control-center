@@ -153,7 +153,7 @@ WATCH and UNWATCH take an owner and keep the status live."
       (funcall (ecc-module-watch m) 'ecc-dashboard)))
   (ecc-dashboard--render))
 
-;;;###autoload
+;;;###autoload (autoload 'ecc "ecc" nil t)
 (defun ecc ()
   "Open the Control Center."
   (interactive)

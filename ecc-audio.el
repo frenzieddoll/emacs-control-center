@@ -259,7 +259,7 @@ streams are not moved."
 
 ;;;; Commands
 
-;;;###autoload
+;;;###autoload (autoload 'ecc-audio-increase "ecc" nil t)
 (defun ecc-audio-increase (&optional step)
   "Raise the default output volume by STEP (default `ecc-audio-volume-step')."
   (interactive "P")
@@ -267,7 +267,7 @@ streams are not moved."
                              ecc-audio-volume-step)
                            'output nil (ecc-audio--feedback 'output)))
 
-;;;###autoload
+;;;###autoload (autoload 'ecc-audio-decrease "ecc" nil t)
 (defun ecc-audio-decrease (&optional step)
   "Lower the default output volume by STEP (default `ecc-audio-volume-step')."
   (interactive "P")
@@ -275,13 +275,13 @@ streams are not moved."
                                 ecc-audio-volume-step))
                            'output nil (ecc-audio--feedback 'output)))
 
-;;;###autoload
+;;;###autoload (autoload 'ecc-audio-toggle-mute "ecc" nil t)
 (defun ecc-audio-toggle-mute ()
   "Toggle mute of the default output."
   (interactive)
   (ecc-audio-set-mute 'toggle 'output nil (ecc-audio--feedback 'output)))
 
-;;;###autoload
+;;;###autoload (autoload 'ecc-audio-toggle-input-mute "ecc" nil t)
 (defun ecc-audio-toggle-input-mute ()
   "Toggle mute of the default input."
   (interactive)
@@ -307,13 +307,13 @@ streams are not moved."
                     (and default (ecc-audio-device-label default)))))
       (ecc-audio-device-name (cdr (assoc choice table))))))
 
-;;;###autoload
+;;;###autoload (autoload 'ecc-audio-select-output "ecc" nil t)
 (defun ecc-audio-select-output (device)
   "Make DEVICE the default output."
   (interactive (list (ecc-audio--read-device 'output)))
   (ecc-audio-set-default 'output device (ecc-audio--feedback 'output)))
 
-;;;###autoload
+;;;###autoload (autoload 'ecc-audio-select-input "ecc" nil t)
 (defun ecc-audio-select-input (device)
   "Make DEVICE the default input."
   (interactive (list (ecc-audio--read-device 'input)))

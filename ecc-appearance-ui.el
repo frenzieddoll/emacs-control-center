@@ -302,7 +302,7 @@ and apply with \\[ecc-appearance-ui-apply].
   (interactive)
   (ecc-appearance-read))
 
-;;;###autoload
+;;;###autoload (autoload 'ecc-appearance "ecc" nil t)
 (defun ecc-appearance ()
   "Show the appearance settings buffer."
   (interactive)

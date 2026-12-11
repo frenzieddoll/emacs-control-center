@@ -322,7 +322,7 @@ The drive is powered off when possible, otherwise its media ejected."
     (ecc-storage-volume-id
      (cdr (assoc (completing-read prompt table nil t) table)))))
 
-;;;###autoload
+;;;###autoload (autoload 'ecc-storage-mount-volume "ecc" nil t)
 (defun ecc-storage-mount-volume (volume)
   "Mount VOLUME and open it in Dired."
   (interactive (list (ecc-storage--read-volume
@@ -333,14 +333,14 @@ The drive is powered off when possible, otherwise its media ejected."
                            (dired (ecc-result-value r))
                          (ecc-storage--feedback r)))))
 
-;;;###autoload
+;;;###autoload (autoload 'ecc-storage-unmount-volume "ecc" nil t)
 (defun ecc-storage-unmount-volume (volume)
   "Unmount VOLUME."
   (interactive (list (ecc-storage--read-volume
                       "Unmount: " #'ecc-storage-volume-mounted-p)))
   (ecc-storage-unmount volume #'ecc-storage--feedback))
 
-;;;###autoload
+;;;###autoload (autoload 'ecc-storage-remove "ecc" nil t)
 (defun ecc-storage-remove (volume)
   "Safely remove the drive holding VOLUME."
   (interactive (list (ecc-storage--read-volume "Remove drive of: " #'always)))

@@ -136,7 +136,7 @@
   (interactive)
   (ecc-storage-refresh #'ecc-storage-ui--report))
 
-;;;###autoload
+;;;###autoload (autoload 'ecc-storage "ecc" nil t)
 (defun ecc-storage ()
   "Show the removable storage buffer."
   (interactive)

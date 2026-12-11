@@ -264,7 +264,7 @@
       (ecc-bluetooth-ui--render-detail))
     (pop-to-buffer buf)))
 
-;;;###autoload
+;;;###autoload (autoload 'ecc-bluetooth "ecc" nil t)
 (defun ecc-bluetooth ()
   "Show the Bluetooth devices buffer."
   (interactive)

@@ -117,7 +117,7 @@
   (interactive)
   (ecc-brightness-refresh #'ecc-brightness-ui--report))
 
-;;;###autoload
+;;;###autoload (autoload 'ecc-brightness "ecc" nil t)
 (defun ecc-brightness ()
   "Show the brightness devices buffer."
   (interactive)
