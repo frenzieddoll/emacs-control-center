@@ -170,7 +170,7 @@ Hydraを開いている間だけ対象領域のイベントを購読（ =ecc-wat
                Unavailable: none of the brightness backends is available
  b  Bluetooth   Adapter / Devices                      （実装済み）
                HHKB-Hybrid_2 (100%)
- n  Network     Interfaces / Wi-Fi                     （予定）
+ n  Network     Interfaces / Wi-Fi                     （保留）
  m  Storage     Removable media                        （実装済み）
  p  Power       Power status / Operations              （予定）
 
