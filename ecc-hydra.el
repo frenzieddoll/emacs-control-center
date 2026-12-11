@@ -1,4 +1,4 @@
-;;; ecc-hydra.el --- Remote-control style Hydras  -*- lexical-binding: t; byte-compile-docstring-max-column: 100; -*-
+;;; ecc-hydra.el --- Remote-control style Hydras  -*- lexical-binding: t; byte-compile-docstring-max-column: 100; no-byte-compile: t; -*-
 
 ;; This file is not part of GNU Emacs.
 ;; SPDX-License-Identifier: GPL-3.0-or-later
@@ -6,7 +6,9 @@
 ;;; Commentary:
 
 ;; Optional front end.  It is only loaded when `hydra' (0.15 or later)
-;; is installed, which is why hydra is not a package dependency;
+;; is installed, which is why hydra is not a package dependency.  The
+;; file is not byte-compiled, so installing ecc without hydra causes
+;; no compile error and installing hydra later needs no recompilation;
 ;; the rest of ecc works without it.  While a Hydra is open its hint is
 ;; re-drawn whenever the backend reports the real state, so the values
 ;; shown are the ones actually applied.
