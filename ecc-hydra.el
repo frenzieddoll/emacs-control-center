@@ -3,11 +3,10 @@
 ;; This file is not part of GNU Emacs.
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
-;; Package-Requires: ((hydra "0.15"))
-
 ;;; Commentary:
 
-;; Optional front end.  It is only loaded when `hydra' is installed;
+;; Optional front end.  It is only loaded when `hydra' (0.15 or later)
+;; is installed, which is why hydra is not a package dependency;
 ;; the rest of ecc works without it.  While a Hydra is open its hint is
 ;; re-drawn whenever the backend reports the real state, so the values
 ;; shown are the ones actually applied.
